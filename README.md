@@ -36,6 +36,15 @@ The API listens on `http://127.0.0.1:4000` and Expo web on `http://localhost:808
 
 `go run ./cmd/import-justtcg` is idempotent. It imports every collected set JSON file under `tools/justtcg-audit/output/collections` into normalized catalog, variant, and daily price tables. Rerun it after a collector pass to update the database.
 
+The current API surface includes:
+
+- `GET /api/catalog/sets`
+- `GET /api/catalog/cards`
+- `GET /api/market/overview?period=1m&condition=Near%20Mint`
+- `GET /api/market/variants/{variantID}/history?period=1m`
+
+Market periods are `1d`, `1w`, `1m`, `1y`, and `all`. Market rankings keep NM, LP, MP, HP, and Damaged variants separate, exclude price series more than seven days behind the latest market observation, and label thin or unusually volatile histories.
+
 On this 8 GB server, prefer the static web preview so Metro does not remain resident:
 
 ```bash

@@ -1,0 +1,16 @@
+[Unit]
+Description=Run the quota-safe BinderLedger PkmnPrices history backfill
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/path/to/deployment/src/BinderLedger
+EnvironmentFile=/path/to/deployment/src/BinderLedger/.env
+ExecStart=/path/to/deployment/src/BinderLedger/bin/binderledger-pkmnprices-backfill
+Nice=10
+IOSchedulingClass=idle
+CPUWeight=10
+MemoryHigh=192M
+MemoryMax=256M
+TimeoutStartSec=20min

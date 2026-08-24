@@ -5,9 +5,9 @@ After=network-online.target
 
 [Service]
 Type=oneshot
-WorkingDirectory=/path/to/deployment/src/BinderLedger
-EnvironmentFile=/path/to/deployment/src/BinderLedger/.env
-ExecStart=/path/to/deployment/src/BinderLedger/bin/binderledger-pkmnprices-backfill
+WorkingDirectory=%h/src/BinderLedger
+EnvironmentFile=%h/src/BinderLedger/.env
+ExecStart=%h/src/BinderLedger/bin/binderledger-pkmnprices-backfill
 Nice=10
 IOSchedulingClass=idle
 CPUWeight=10

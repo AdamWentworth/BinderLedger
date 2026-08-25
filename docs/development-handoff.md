@@ -1,145 +1,81 @@
-# Development Machine Handoff
+# Frontend Development Machine Handoff
 
-This guide moves BinderLedger development off `production-host` while leaving the
-production deployment and database on that server unchanged.
-
-The snapshot described below was created from commit
-`<snapshot-revision>` on 2026-08-24. All snapshot and
-credential files have SHA-256 manifests on the private NAS share.
+BinderLedger production remains authoritative on `production-host`. The development
+machine runs only the Expo/React Native toolchain and sends API requests to the
+production server while the MVP is read-mostly.
 
 ## 1. Prerequisites
 
-Install Git, Docker Engine with the Compose plugin, Go 1.26 or newer, Node 24
-LTS, npm, and `rsync`. Configure GitHub SSH access for `AdamWentworth`.
+Install Git, Node 24 LTS, and npm. Configure GitHub SSH access for
+`AdamWentworth`. Docker, Go, PostgreSQL, provider keys, and collector output are
+not required for frontend-only development.
 
-Mount the `share` share from `storage.example.invalid`. In the commands below, replace
-`/path/to/share` with that mount point:
-
-```bash
-export BACKUP_MOUNT=/path/to/share
-export BACKUP="$BACKUP_MOUNT/archive/snapshot"
-export SECRETS="$BACKUP_MOUNT/protected/snapshot"
-```
-
-## 2. Clone And Restore Files
-
-The committed user services expect the repository at `~/src/BinderLedger`.
+## 2. Clone And Configure
 
 ```bash
 mkdir -p ~/src
 git clone git@github.com:AdamWentworth/BinderLedger.git ~/src/BinderLedger
-cd ~/src/BinderLedger
-
-mkdir -p data tools/justtcg-audit/output apps/client
-rsync -rt "$BACKUP/data/" data/
-rsync -rt "$BACKUP/collector-output/" tools/justtcg-audit/output/
-cp "$SECRETS/repository/.env" .env
-cp "$SECRETS/repository/apps/client/.env.local" apps/client/.env.local
+cd ~/src/BinderLedger/apps/client
+npm ci
 ```
 
-Verify every restored file before continuing:
+Create `apps/client/.env.local` with:
+
+```dotenv
+EXPO_PUBLIC_API_URL=http://PRODUCTION_HOST:4000
+```
+
+Do not restore the root `.env`, production database, provider credentials,
+JustTCG cache, or production media onto this machine. Those belong to the
+authority server and are backed up separately on NAS.
+
+## 3. Start And Verify
 
 ```bash
-(cd data && sha256sum -c "$BACKUP/MANIFEST.sha256")
-(cd tools/justtcg-audit/output && sha256sum -c "$BACKUP/COLLECTOR_MANIFEST.sha256")
-sha256sum -c "$SECRETS/SECRETS_MANIFEST.sha256"
-(cd "$BACKUP/database" && sha256sum -c binderledger-dev-e5ce6fd.sha256)
+cd ~/src/BinderLedger/apps/client
+npm start
 ```
 
-The ignored directories and credentials must remain untracked. Confirm that
-`git status --short` is empty.
+Use the QR code with Expo Go, or press `w` for the browser build. Before using a
+new browser origin, add its exact `http://<DEV_LAN_IP>:<PORT>` value to
+`CORS_ALLOWED_ORIGINS` in `/path/to/deployment/.env` on `production-host`, then
+recreate `binderledger_api`.
 
-## 3. Set The New Network Address
-
-Choose the new development machine's stable LAN address.
-
-Update `.env`:
-
-- `HTTP_ADDR=<NEW_LAN_IP>:4001`
-- `CORS_ALLOWED_ORIGINS` must include localhost and the new LAN address on
-  ports `8082` and `8083`.
-
-Update `apps/client/.env.local`:
-
-- `EXPO_PUBLIC_API_URL=http://<NEW_LAN_IP>:4001`
-
-Create the machine-local service environment:
+Before pushing:
 
 ```bash
-mkdir -p ~/.config/binderledger
-cp deploy/systemd/user/binderledger-server.env.example ~/.config/binderledger/server.env
+npm run typecheck
+npm run lint
+npm run export:web
 ```
 
-Replace every example address in `~/.config/binderledger/server.env` with the
-new LAN address. Keep `BINDERLEDGER_BIND_HOST` on that trusted LAN address so
-Expo Go can connect without exposing development services on every interface.
+## 4. Production Boundary
 
-## 4. Install Dependencies
+- `production-host` owns PostgreSQL, API, web, vision, media, scans, historical
+  expansion, current-price snapshots, provider keys, backups, and deployment.
+- The development machine owns Expo/React Native source editing and local Metro
+  or web preview processes only.
+- Never enable JustTCG, PkmnPrices, PriceCharting, valuation, or backup timers on
+  the development machine.
+- Never commit `.env`, `.env.local`, provider output, scans, or media.
+- A push to `main` should deploy only through the BinderLedger production
+  workflow after CI succeeds.
 
-```bash
-go mod download
-(cd apps/client && npm ci)
-(cd tools/justtcg-audit && npm ci)
-```
+Using production for frontend reads is acceptable for the current private MVP.
+Before account, catalog-editing, or destructive workflows are exercised during
+development, add an isolated staging API/database and point `.env.local` there.
 
-## 5. Restore The Development Database
+## Optional Backend Work
 
-Start only the isolated development PostgreSQL container:
-
-```bash
-docker compose up -d --wait postgres
-docker compose ps
-```
-
-Restore the custom-format PostgreSQL 17 snapshot:
-
-```bash
-POSTGRES_CONTAINER=$(docker compose ps -q postgres)
-docker cp "$BACKUP/database/binderledger-dev-e5ce6fd.dump" \
-  "$POSTGRES_CONTAINER:/tmp/binderledger-dev.dump"
-docker compose exec -T postgres pg_restore \
-  --clean --if-exists --no-owner --no-privileges \
-  -U binder_ledger_dev -d binder_ledger_dev \
-  /tmp/binderledger-dev.dump
-docker compose exec -T postgres rm /tmp/binderledger-dev.dump
-go run ./cmd/migrate
-```
-
-The restore may print harmless notices while dropping objects from the empty
-database. It must finish with exit code zero.
-
-## 6. Start And Verify Development
-
-```bash
-make dev-up
-make dev-status
-curl --fail http://localhost:4001/api/health
-curl --fail 'http://localhost:4001/api/catalog/listings?limit=1'
-go test ./cmd/... ./internal/...
-(cd apps/client && npm run typecheck && npm run lint)
-```
-
-Open the web preview at `http://localhost:8083`. Expo Go should connect to
-`exp://<NEW_LAN_IP>:8082` from a phone on the same trusted network.
-
-## 7. Boundaries
-
-- Do not copy or modify `/path/to/deployment`; it is the independent production
-  deployment on `production-host`.
-- Do not reuse the production PostgreSQL database for development.
-- Never commit `.env`, `.env.local`, `data/`, or collector output.
-- Provider collection remains quota-aware. Read `docs/provider-api-policy.md`
-  before running collection or backfill jobs.
-- `production-host` owns the enabled production JustTCG daily refresh timer. Do not
-  enable another recurring JustTCG or PkmnPrices job on the development machine;
-  manual provider work must leave room for the production collector's quota.
-- Once this new development runtime is verified, shut down the old one on
-  `production-host` with `make dev-down`. Production remains available at
-  `http://PRODUCTION_HOST:8081`.
+Backend development should be explicitly enabled only when needed. The private
+NAS snapshot under `archive/snapshot` contains the old
+development database and ignored assets, with restore instructions and SHA-256
+manifests. It must remain isolated from `/path/to/deployment` and from production
+provider schedules.
 
 ## Other Codex Starting Point
 
 Read `README.md`, this handoff, `docs/architecture.md`, and
-`docs/provider-api-policy.md`. Then verify the restored catalog and image
-counts before changing code. Preserve the development/production database
-separation and treat the server deployment as production infrastructure.
+`docs/provider-api-policy.md`. Treat `production-host` as production infrastructure
+and the other machine as a frontend client unless the user explicitly changes
+that boundary.

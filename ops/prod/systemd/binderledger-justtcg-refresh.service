@@ -1,0 +1,11 @@
+[Unit]
+Description=BinderLedger production JustTCG current-price refresh
+After=docker.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/path/to/deployment
+ExecStart=/usr/bin/docker compose --env-file /path/to/deployment/.env --env-file /path/to/deployment/images.env -f /path/to/deployment/docker-compose.yml --profile tools run --rm refresh-justtcg
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=15min

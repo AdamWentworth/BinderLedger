@@ -1,6 +1,6 @@
 import { Check, ChevronDown, X } from 'lucide-react-native';
 import { useState } from 'react';
-import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { colors, spacing } from '@/constants/theme';
@@ -78,7 +78,8 @@ export function SelectionMenu<T extends string>({
           {optionList()}
         </ScrollView>
       ) : (
-        <Modal animationType="fade" onRequestClose={() => setOpen(false)} transparent visible={open}>
+        // Restore web focus as the menu closes, before it can scroll the page during another tap.
+        <Modal animationType={Platform.OS === 'web' ? 'none' : 'fade'} onRequestClose={() => setOpen(false)} transparent visible={open}>
           <SafeAreaView style={styles.overlay}>
             <Pressable
               accessibilityLabel="Close menu"

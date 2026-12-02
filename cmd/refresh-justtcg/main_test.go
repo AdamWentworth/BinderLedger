@@ -10,6 +10,30 @@ import (
 	"time"
 )
 
+func TestPacedRefreshRequests(t *testing.T) {
+	now := time.Date(2026, time.December, 3, 15, 0, 0, 0, time.UTC)
+	cycleEnd := time.Date(2026, time.December, 23, 0, 0, 0, 0, time.UTC)
+	tests := []struct {
+		name      string
+		usedToday int
+		remaining int
+		want      int
+	}{
+		{name: "daily cap", remaining: 900, want: 28},
+		{name: "pace remaining quota", remaining: 160, want: 8},
+		{name: "continue same day", usedToday: 3, remaining: 157, want: 5},
+		{name: "other collector spent quota", usedToday: 8, remaining: 72, want: 0},
+		{name: "honor monthly limit", usedToday: 8, remaining: 0, want: 0},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if got := pacedRefreshRequests(28, test.usedToday, test.remaining, now, cycleEnd); got != test.want {
+				t.Fatalf("pacedRefreshRequests() = %d, want %d", got, test.want)
+			}
+		})
+	}
+}
+
 func TestTargetLookupsPreferStableUUID(t *testing.T) {
 	uuid := "23edc8d4-b6b7-5d0c-a5fa-659040d24a7c"
 	productID := "219042"

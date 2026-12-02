@@ -15,7 +15,10 @@ type SelectionMenuProps<T extends string> = {
   label: string;
   onChange: (value: T) => void;
   options: SelectionOption<T>[];
-  value: T;
+  value: T | null;
+  placeholder?: string;
+  inline?: boolean;
+  disabled?: boolean;
 };
 
 export function SelectionMenu<T extends string>({
@@ -24,21 +27,42 @@ export function SelectionMenu<T extends string>({
   onChange,
   options,
   value,
+  placeholder,
+  inline = false,
+  disabled = false,
 }: SelectionMenuProps<T>) {
   const [open, setOpen] = useState(false);
-  const selectedLabel = options.find((option) => option.value === value)?.label ?? value;
+  const selectedLabel = options.find((option) => option.value === value)?.label ?? value ?? placeholder;
 
   const select = (next: T) => {
     onChange(next);
     setOpen(false);
   };
 
+  const optionList = () => options.map((option) => {
+    const selected = option.value === value;
+    return (
+      <Pressable
+        accessibilityRole="menuitem"
+        accessibilityState={{ selected }}
+        disabled={disabled}
+        key={option.value}
+        onPress={() => select(option.value)}
+        style={({ pressed }) => [styles.option, selected && styles.optionSelected, pressed && styles.optionPressed]}>
+        <Text style={[styles.optionText, selected && styles.optionTextSelected]}>{option.label}</Text>
+        {selected ? <Check color={colors.brand} size={18} /> : null}
+      </Pressable>
+    );
+  });
+
   return (
     <>
       <Pressable
         accessibilityLabel={accessibilityLabel}
         accessibilityRole="button"
-        onPress={() => setOpen(true)}
+        accessibilityState={{ expanded: open }}
+        disabled={disabled}
+        onPress={() => setOpen(!open)}
         style={({ pressed }) => [styles.trigger, pressed && styles.triggerPressed]}>
         <View style={styles.triggerCopy}>
           <Text style={styles.triggerLabel}>{label}</Text>
@@ -49,54 +73,49 @@ export function SelectionMenu<T extends string>({
         <ChevronDown color={colors.textMuted} size={16} />
       </Pressable>
 
-      <Modal animationType="fade" onRequestClose={() => setOpen(false)} transparent visible={open}>
-        <SafeAreaView style={styles.overlay}>
-          <Pressable
-            accessibilityLabel="Close menu"
-            onPress={() => setOpen(false)}
-            style={StyleSheet.absoluteFill}
-          />
-          <View style={styles.menu}>
-            <View style={styles.menuHeader}>
-              <Text style={styles.menuTitle}>{accessibilityLabel}</Text>
-              <Pressable
-                accessibilityLabel="Close menu"
-                hitSlop={8}
-                onPress={() => setOpen(false)}
-                style={styles.closeButton}>
-                <X color={colors.text} size={19} />
-              </Pressable>
+      {inline ? open && (
+        <ScrollView keyboardShouldPersistTaps="handled" nestedScrollEnabled style={styles.inlineOptions}>
+          {optionList()}
+        </ScrollView>
+      ) : (
+        <Modal animationType="fade" onRequestClose={() => setOpen(false)} transparent visible={open}>
+          <SafeAreaView style={styles.overlay}>
+            <Pressable
+              accessibilityLabel="Close menu"
+              onPress={() => setOpen(false)}
+              style={StyleSheet.absoluteFill}
+            />
+            <View style={styles.menu}>
+              <View style={styles.menuHeader}>
+                <Text style={styles.menuTitle}>{accessibilityLabel}</Text>
+                <Pressable
+                  accessibilityLabel="Close menu"
+                  hitSlop={8}
+                  onPress={() => setOpen(false)}
+                  style={styles.closeButton}>
+                  <X color={colors.text} size={19} />
+                </Pressable>
+              </View>
+              <ScrollView bounces={false} style={styles.optionList}>
+                {open ? optionList() : null}
+              </ScrollView>
             </View>
-            <ScrollView bounces={false} style={styles.optionList}>
-              {options.map((option) => {
-                const selected = option.value === value;
-                return (
-                  <Pressable
-                    accessibilityRole="menuitem"
-                    accessibilityState={{ selected }}
-                    key={option.value}
-                    onPress={() => select(option.value)}
-                    style={({ pressed }) => [
-                      styles.option,
-                      selected && styles.optionSelected,
-                      pressed && styles.optionPressed,
-                    ]}>
-                    <Text style={[styles.optionText, selected && styles.optionTextSelected]}>
-                      {option.label}
-                    </Text>
-                    {selected ? <Check color={colors.brand} size={18} /> : null}
-                  </Pressable>
-                );
-              })}
-            </ScrollView>
-          </View>
-        </SafeAreaView>
-      </Modal>
+          </SafeAreaView>
+        </Modal>
+      )}
     </>
   );
 }
 
 const styles = StyleSheet.create({
+  inlineOptions: {
+    backgroundColor: colors.surface,
+    borderColor: colors.border,
+    borderRadius: 6,
+    borderWidth: 1,
+    marginTop: spacing.xs,
+    maxHeight: 216,
+  },
   trigger: {
     alignItems: 'center',
     backgroundColor: colors.surface,

@@ -1,7 +1,8 @@
-import { PropsWithChildren, ReactNode, useEffect, useRef } from 'react';
+import { PropsWithChildren, ReactNode, type RefObject, useEffect, useRef } from 'react';
 import {
   Platform,
   ScrollView,
+  type ScrollViewProps,
   StyleSheet,
   Text,
   View,
@@ -15,10 +16,12 @@ import { useHydratedWidth } from '@/hooks/use-hydrated-width';
 
 type ScreenProps = PropsWithChildren<{
   title: string;
-  subtitle: string;
+  subtitle?: string;
   toolbar?: ReactNode;
   condensed?: boolean;
   scrollResetKey?: string | number;
+  scrollRef?: RefObject<ScrollView | null>;
+  onScroll?: ScrollViewProps['onScroll'];
 }>;
 
 export function Screen({
@@ -27,16 +30,19 @@ export function Screen({
   toolbar,
   condensed = false,
   scrollResetKey,
+  scrollRef: providedScrollRef,
+  onScroll,
   children,
 }: ScreenProps) {
   const width = useHydratedWidth();
   const compact = width < 720;
-  const scrollRef = useRef<ScrollView>(null);
+  const internalScrollRef = useRef<ScrollView>(null);
+  const scrollRef = providedScrollRef ?? internalScrollRef;
 
   useEffect(() => {
     if (scrollResetKey === undefined) return;
     scrollRef.current?.scrollTo({ animated: false, y: 0 });
-  }, [scrollResetKey]);
+  }, [scrollRef, scrollResetKey]);
 
   return (
     <SafeAreaView edges={['top']} style={styles.safeArea}>
@@ -46,7 +52,9 @@ export function Screen({
           styles.scrollContent,
           compact ? styles.scrollContentCompact : styles.scrollContentWide,
         ]}
-        keyboardShouldPersistTaps="handled">
+        keyboardShouldPersistTaps="handled"
+        onScroll={onScroll}
+        scrollEventThrottle={onScroll ? 16 : undefined}>
         <View style={styles.content}>
           <View style={styles.topBar}>
             <BrandLockup />
@@ -61,7 +69,7 @@ export function Screen({
             ]}>
             <View style={[styles.headingCopy, compact && styles.headingCopyCompact]}>
               <Text style={styles.title}>{title}</Text>
-              <Text style={styles.subtitle}>{subtitle}</Text>
+              {subtitle ? <Text style={styles.subtitle}>{subtitle}</Text> : null}
             </View>
             {toolbar}
           </View>

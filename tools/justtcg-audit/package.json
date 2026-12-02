@@ -12,6 +12,9 @@
     "collect-kanto": "node --env-file=.env src/cli.mjs collect-kanto",
     "collect-machamp": "node --env-file=.env src/cli.mjs collect-machamp",
     "collect-legacy": "node --env-file=.env src/cli.mjs collect-legacy",
+    "collect-early-diamond-pearl": "node --env-file=.env src/cli.mjs collect-early-diamond-pearl",
+    "collect-pop-series": "node --env-file=.env src/cli.mjs collect-pop-series",
+    "collect-pop-series-1": "node --env-file=.env src/cli.mjs collect-pop-series-1",
     "audit": "node --env-file=.env src/cli.mjs audit",
     "lint": "eslint src test",
     "test": "node --test"

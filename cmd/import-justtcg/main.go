@@ -848,6 +848,19 @@ func pokemonTCGSetImages(setName string) (string, string) {
 		"EX Crystal Guardians":       "ex14",
 		"EX Dragon Frontiers":        "ex15",
 		"EX Power Keepers":           "ex16",
+		"POP Series 1":               "pop1",
+		"POP Series 2":               "pop2",
+		"POP Series 3":               "pop3",
+		"POP Series 4":               "pop4",
+		"POP Series 5":               "pop5",
+		"Diamond and Pearl":          "dp1",
+		"Diamond and Pearl Promos":   "dpp",
+		"Mysterious Treasures":       "dp2",
+		"Secret Wonders":             "dp3",
+		"Great Encounters":           "dp4",
+		"Platinum":                   "pl1",
+		"XY - Furious Fists":         "xy3",
+		"XY Promos":                  "xyp",
 	}[strings.TrimSpace(setName)]
 	if setID == "" {
 		return "", ""

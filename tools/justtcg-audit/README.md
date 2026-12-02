@@ -36,6 +36,8 @@ npm run sample
 npm run collect-base
 npm run collect-kanto
 npm run collect-machamp
+npm run collect-pop-series -- 1 2 3 4 5
+npm run collect-early-diamond-pearl
 npm run lint
 npm test
 ```
@@ -57,6 +59,11 @@ npm test
 - `collect-machamp` retrieves the two Base Set Machamps by exact TCGplayer ID
   from JustTCG's Deck Exclusives grouping. The scheduled Kanto job runs this
   first and the Go importer maps the histories onto the canonical cards.
+- `collect-pop-series` collects the selected undated POP Series sets with one
+  year of history. Import completed sets with `binderledger-import-justtcg --dir
+  <collections-directory>` to enroll their cards in the regular refresh.
+- `collect-early-diamond-pearl` collects Diamond & Pearl, Mysterious Treasures,
+  Secret Wonders, and Great Encounters with one year of available history.
 - `audit` walks all selected sets, requests one year of history, and writes a
   coverage report. It can take more than one day on Free. Responses are cached,
   so rerunning the command resumes without spending requests on completed pages.

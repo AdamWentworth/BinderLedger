@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/AdamWentworth/BinderLedger/internal/catalog"
+	"github.com/AdamWentworth/BinderLedger/internal/collection"
 	"github.com/AdamWentworth/BinderLedger/internal/market"
 	"github.com/AdamWentworth/BinderLedger/internal/scan"
 	"github.com/AdamWentworth/BinderLedger/internal/watchlist"
@@ -16,6 +17,7 @@ import (
 type API struct {
 	db             *pgxpool.Pool
 	catalog        *catalog.Repository
+	collection     *collection.Repository
 	market         *market.Repository
 	watchlists     *watchlist.Repository
 	scans          scan.Store
@@ -26,6 +28,7 @@ func New(db *pgxpool.Pool, allowedOrigins []string, cardImageDir, scanImageDir s
 	api := &API{
 		db:             db,
 		catalog:        catalog.NewRepository(db),
+		collection:     collection.New(db),
 		market:         market.NewRepository(db),
 		watchlists:     watchlist.NewRepository(db),
 		scans:          scan.NewRepository(db, scanImageDir),
@@ -34,6 +37,15 @@ func New(db *pgxpool.Pool, allowedOrigins []string, cardImageDir, scanImageDir s
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/health", api.health)
+	mux.HandleFunc("GET /api/collection", api.collectionEntries)
+	mux.HandleFunc("GET /api/collection/entries/{entryID}/printings", api.collectionEntryPrintings)
+	mux.HandleFunc("GET /api/collection/entries/{entryID}/pricing", api.collectionEntryPricing)
+	mux.HandleFunc("PATCH /api/collection/entries/{entryID}", api.collectionUpdateEntry)
+	mux.HandleFunc("POST /api/collection/folders/order", api.collectionReorderFolders)
+	mux.HandleFunc("GET /api/collection/folders/{folderID}/cover", api.collectionFolderCover)
+	mux.HandleFunc("POST /api/collection/folders/{folderID}/cover", api.collectionUpdateFolderCover)
+	mux.HandleFunc("PATCH /api/collection/folders/{folderID}/cover", api.collectionNominateCover)
+	mux.HandleFunc("DELETE /api/collection/folders/{folderID}/cover", api.collectionUpdateFolderCover)
 	mux.HandleFunc("GET /api/catalog/sets", api.catalogSets)
 	mux.HandleFunc("GET /api/catalog/sets/{setID}/pricing", api.catalogSetPricing)
 	mux.HandleFunc("GET /api/catalog/cards", api.catalogCards)

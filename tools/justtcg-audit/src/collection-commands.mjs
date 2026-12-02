@@ -14,6 +14,12 @@ import { JustTcgQuotaError } from "./justtcg-client.mjs";
 import { formatMetadata, readJson, writeJson } from "./reporting.mjs";
 
 const machampProductIds = ["107004", "42425"];
+const earlyDiamondPearlSets = [
+  { id: "diamond-and-pearl-pokemon", name: "Diamond and Pearl", minimumCards: 130 },
+  { id: "mysterious-treasures-pokemon", name: "Mysterious Treasures", minimumCards: 124 },
+  { id: "secret-wonders-pokemon", name: "Secret Wonders", minimumCards: 132 },
+  { id: "great-encounters-pokemon", name: "Great Encounters", minimumCards: 106 },
+];
 
 export const createCollectionCommands = ({
   client,
@@ -405,5 +411,26 @@ export const createCollectionCommands = ({
     console.log(formatMetadata(client.latestMetadata));
   }
 
-  return { collectBaseSets, collectKantoSets, collectLegacySets, collectMachampAliases };
+  async function collectPopSeries(seriesNumbers) {
+    const sets = [...new Set(seriesNumbers)].map((number) => ({
+      id: `pop-series-${number}-pokemon`, name: `POP Series ${number}`, minimumCards: 17,
+    }));
+    await collectSupplementalSets(sets);
+  }
+
+  async function collectSupplementalSets(sets) {
+    for (const { id, name, minimumCards } of sets) {
+      const set = { id, name, game: "Pokemon" };
+      const target = { ...legacyTarget(set), scope: name, minimumCards, historyFromSetPages: true };
+      const completed = fresh ? null : await readCompletedCollection(target);
+      const collection = completed ?? await collectProviderSet(set, target);
+      console.log(`${set.name} collection contains ${collection.summary.cards} cards and ${collection.summary.variants} variants.`);
+    }
+    console.log(formatMetadata(client.latestMetadata));
+  }
+
+  return {
+    collectBaseSets, collectKantoSets, collectLegacySets, collectMachampAliases, collectPopSeries,
+    collectEarlyDiamondPearl: () => collectSupplementalSets(earlyDiamondPearlSets),
+  };
 };

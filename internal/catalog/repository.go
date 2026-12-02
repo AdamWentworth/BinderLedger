@@ -145,11 +145,19 @@ type ListingFilter struct {
 	Edition    string
 	Finish     string
 	VariantID  string
+	Printing   *PrintingKey
 	GradedOnly bool
 	Condition  string
 	Sort       ListingSort
 	Limit      int
 	Offset     int
+}
+
+type PrintingKey struct {
+	CardID   string
+	Edition  string
+	Finish   string
+	Language string
 }
 
 type ListingPage struct {
@@ -506,6 +514,10 @@ func (repository *Repository) ListListings(ctx context.Context, filter ListingFi
 	filter.Finish = strings.TrimSpace(filter.Finish)
 	filter.VariantID = strings.TrimSpace(filter.VariantID)
 	filter.Condition = strings.TrimSpace(filter.Condition)
+	var printing PrintingKey
+	if filter.Printing != nil {
+		printing = *filter.Printing
+	}
 
 	page := ListingPage{
 		Listings: make([]Listing, 0, filter.Limit),
@@ -637,6 +649,8 @@ func (repository *Repository) ListListings(ctx context.Context, filter ListingFi
 				)
 			)
 			  AND ($4 = '' OR quality.finish = $4)
+			  AND ($11 = '' OR (quality.card_id = $11 AND quality.edition = $12
+				AND quality.finish = $13 AND quality.language = $14))
 			  AND (
 				$10 = ''
 				OR EXISTS (
@@ -702,7 +716,9 @@ func (repository *Repository) ListListings(ctx context.Context, filter ListingFi
 			finish,
 			language
 		LIMIT $8 OFFSET $9
-	`, filter.SetID, filter.Query, filter.Edition, filter.Finish, filter.Condition, filter.GradedOnly, filter.Sort, filter.Limit, filter.Offset, filter.VariantID)
+	`, filter.SetID, filter.Query, filter.Edition, filter.Finish, filter.Condition, filter.GradedOnly,
+		filter.Sort, filter.Limit, filter.Offset, filter.VariantID, printing.CardID, printing.Edition,
+		printing.Finish, printing.Language)
 	if err != nil {
 		return ListingPage{}, fmt.Errorf("query catalog listings: %w", err)
 	}

@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -25,6 +26,7 @@ import (
 
 const (
 	providerName                 = "JustTCG"
+	ancientMewCardID             = "curated-wotc-promo-ancient-mew-2000-international"
 	defaultBaseURL               = "https://api.justtcg.com/v1"
 	defaultDailyRequestBudget    = 28
 	defaultBootstrapDailyBudget  = 0
@@ -37,6 +39,7 @@ const (
 	defaultRequestDelay          = 6500 * time.Millisecond
 	defaultRefreshHistoryWindow  = "30d"
 	minimumRequestDelay          = 6000 * time.Millisecond
+	defaultOwnedRefreshDays      = 2
 	freeTierBatchSize            = 20
 	maximumResponseBytes         = 16 << 20
 )
@@ -46,13 +49,16 @@ var (
 	specialCardIDs = []string{
 		"pokemon-base-set-shadowless-machamp-holo-rare",
 		"pokemon-base-set-machamp-first-edition-holo-rare",
+		ancientMewCardID,
 	}
 )
 
 type refreshTarget struct {
-	CardID             string
-	ProviderUUID       *string
-	TCGPlayerProductID *string
+	CardID               string
+	ProviderUUID         *string
+	TCGPlayerProductID   *string
+	NeedsHistoryBackfill bool
+	Owned                bool
 }
 
 type batchLookup struct {
@@ -277,7 +283,12 @@ func run(ctx context.Context, logger *slog.Logger) error {
 		steadyDailyBudget,
 	)
 
-	usageDay := time.Now().UTC().Format(time.DateOnly)
+	ownedRefreshDays, err := positiveInteger("JUSTTCG_OWNED_REFRESH_INTERVAL_DAYS", defaultOwnedRefreshDays)
+	if err != nil {
+		return err
+	}
+	now := time.Now().UTC()
+	usageDay := now.Format(time.DateOnly)
 	requestsUsed, err := dailyRequests(ctx, db, usageDay)
 	if err != nil {
 		return err
@@ -286,19 +297,28 @@ func run(ctx context.Context, logger *slog.Logger) error {
 	if err != nil {
 		return fmt.Errorf("read JustTCG monthly quota: %w", err)
 	}
-	requestsAvailable := min(dailyBudget-requestsUsed, quotaStatus.RequestsRemaining)
+	requestsAvailable := pacedRefreshRequests(dailyBudget, requestsUsed, quotaStatus.RequestsRemaining, now, quotaStatus.CycleEnd)
 	if *statusOnly {
-		targets, err := dueTargets(ctx, db, 1_000_000)
+		targets, err := dueTargets(ctx, db, 1_000_000, nil)
 		if err != nil {
 			return err
 		}
-		maximumRotationDays := estimatedRotationDays(len(targets), dailyBudget)
+		ownedTargets := 0
+		for _, target := range targets {
+			if target.Owned {
+				ownedTargets++
+			}
+		}
 		logger.Info(
 			"JustTCG production refresh status",
 			"refresh_targets", len(targets),
+			"owned_refresh_targets", ownedTargets,
+			"owned_refresh_interval_days", ownedRefreshDays,
+			"minimum_owned_requests_per_pass", (ownedTargets+freeTierBatchSize-1)/freeTierBatchSize,
 			"requests_used_today", requestsUsed,
 			"automation_budget", dailyBudget,
-			"maximum_rotation_days", maximumRotationDays,
+			"refresh_requests_available_today", requestsAvailable,
+			"minimum_rotation_days_at_daily_cap", estimatedRotationDays(len(targets), dailyBudget),
 			"history_duration", historyWindow,
 			"collection_phase", collectionPhase,
 			"catalog_sets", setCount,
@@ -336,14 +356,15 @@ func run(ctx context.Context, logger *slog.Logger) error {
 	}
 	if requestsAvailable <= 0 {
 		logger.Info(
-			"JustTCG daily refresh budget already used",
+			"JustTCG refresh budget for today already used",
 			"requests_used_today", requestsUsed,
 			"automation_budget", dailyBudget,
 		)
 		return nil
 	}
 
-	targets, err := dueTargets(ctx, db, requestsAvailable*freeTierBatchSize)
+	ownedCutoff := dayStart(now).AddDate(0, 0, 1-ownedRefreshDays)
+	targets, err := dueTargets(ctx, db, requestsAvailable*freeTierBatchSize, &ownedCutoff)
 	if err != nil {
 		return err
 	}
@@ -361,9 +382,19 @@ func run(ctx context.Context, logger *slog.Logger) error {
 	}
 	total := importStats{}
 	requestsMade := 0
-	for start := 0; start < len(targets); start += freeTierBatchSize {
-		end := min(start+freeTierBatchSize, len(targets))
-		lookups := targetLookups(targets[start:end])
+	for len(targets) > 0 && requestsMade < requestsAvailable {
+		batchSize := min(len(targets), freeTierBatchSize)
+		backfillIndex := slices.IndexFunc(targets[:batchSize], func(target refreshTarget) bool {
+			return target.NeedsHistoryBackfill
+		})
+		var lookups []batchLookup
+		if backfillIndex >= 0 {
+			lookups = []batchLookup{{TCGPlayerID: *targets[backfillIndex].TCGPlayerProductID}}
+			targets = slices.Delete(targets, backfillIndex, backfillIndex+1)
+		} else {
+			lookups = targetLookups(targets[:batchSize])
+			targets = targets[batchSize:]
+		}
 
 		if _, err := quotaLedger.ReserveRequest(); err != nil {
 			if errors.Is(err, providerquota.ErrBlocked) || errors.Is(err, providerquota.ErrExhausted) {
@@ -376,7 +407,12 @@ func run(ctx context.Context, logger *slog.Logger) error {
 			return err
 		}
 		requestsMade++
-		response, err := client.batch(ctx, lookups)
+		var response batchResponse
+		if backfillIndex >= 0 {
+			response, err = client.fullHistory(ctx, lookups[0].TCGPlayerID)
+		} else {
+			response, err = client.batch(ctx, lookups)
+		}
 		if errors.Is(err, errRateLimited) {
 			var rateLimit *providerRateLimitError
 			if errors.As(err, &rateLimit) {
@@ -455,6 +491,11 @@ func catalogSetCount(ctx context.Context, db *pgxpool.Pool) (int, error) {
 		SELECT count(*)::integer
 		FROM catalog_sets
 		WHERE id <> 'base-set-first-edition-pokemon'
+			AND id NOT LIKE 'pop-series-%-pokemon'
+			AND id NOT IN ('diamond-and-pearl-pokemon', 'mysterious-treasures-pokemon',
+				'secret-wonders-pokemon', 'great-encounters-pokemon', 'burger-king-promos-pokemon',
+				'dp-trainer-kit-manaphy-lucario-pokemon', 'platinum-pokemon',
+				'xy-furious-fists-pokemon', 'xy-promos-pokemon')
 	`).Scan(&count); err != nil {
 		return 0, fmt.Errorf("count catalog sets: %w", err)
 	}
@@ -481,58 +522,78 @@ func estimatedRotationDays(targetCount int, dailyRequestBudget int) int {
 	return (targetCount + dailyCardCapacity - 1) / dailyCardCapacity
 }
 
-func dueTargets(ctx context.Context, db *pgxpool.Pool, limit int) ([]refreshTarget, error) {
+func pacedRefreshRequests(dailyBudget, usedToday, monthlyRemaining int, now, cycleEnd time.Time) int {
+	const day = 24 * time.Hour
+	daysLeft := max(1, int((cycleEnd.Sub(dayStart(now))+day-1)/day))
+	// Count today's completed refresh requests back into today's share on a retry.
+	dailyShare := (monthlyRemaining + usedToday + daysLeft - 1) / daysLeft
+	return max(0, min(dailyBudget-usedToday, dailyShare-usedToday, monthlyRemaining))
+}
+
+func dueTargets(ctx context.Context, db *pgxpool.Pool, limit int, ownedCutoff *time.Time) ([]refreshTarget, error) {
 	rows, err := db.Query(ctx, `
-		WITH targets AS (
-			SELECT
-				c.id AS card_id,
-				c.uuid::text AS provider_uuid,
-				c.tcgplayer_product_id::text AS tcgplayer_product_id
+		WITH owned_cards AS (
+			SELECT DISTINCT card.id, card.tcgplayer_product_id
+			FROM collection_entries entry JOIN catalog_cards card ON card.id = entry.card_id
+		), owned_products AS (
+			SELECT DISTINCT tcgplayer_product_id FROM owned_cards WHERE tcgplayer_product_id IS NOT NULL
+		), products AS (
+			SELECT tcgplayer_product_id, max(imported_at) AS refreshed_at,
+				bool_or(nullif(uuid, '') IS NOT NULL) AS has_provider_uuid
+			FROM catalog_cards
+			WHERE tcgplayer_product_id IS NOT NULL
+			GROUP BY tcgplayer_product_id
+		), eligible AS (
+			SELECT c.id AS card_id, nullif(c.uuid, '') AS provider_uuid,
+				c.tcgplayer_product_id::text AS tcgplayer_product_id,
+				CASE WHEN nullif(c.uuid, '') IS NOT NULL THEN c.imported_at
+					ELSE coalesce(products.refreshed_at, c.imported_at) END AS refreshed_at,
+				owned_cards.id IS NOT NULL OR owned_products.tcgplayer_product_id IS NOT NULL AS owned,
+				coalesce('uuid:' || nullif(c.uuid, ''), 'product:' || c.tcgplayer_product_id::text) AS lookup_id
 			FROM catalog_cards c
-			WHERE c.uuid IS NOT NULL
-
-			UNION ALL
-
-			SELECT
-				c.id AS card_id,
-				NULL::text AS provider_uuid,
-				c.tcgplayer_product_id::text AS tcgplayer_product_id
-			FROM catalog_cards c
-			WHERE c.id = ANY($1)
-				AND c.uuid IS NULL
-				AND c.tcgplayer_product_id IS NOT NULL
+			LEFT JOIN products USING (tcgplayer_product_id)
+			LEFT JOIN owned_cards ON owned_cards.id = c.id
+			LEFT JOIN owned_products ON owned_products.tcgplayer_product_id = c.tcgplayer_product_id
+			WHERE nullif(c.uuid, '') IS NOT NULL OR (c.tcgplayer_product_id > 0 AND (
+				c.id = ANY($1) OR (NOT products.has_provider_uuid AND (
+					owned_products.tcgplayer_product_id IS NOT NULL OR EXISTS (
+						SELECT 1 FROM catalog_card_variants variant
+						WHERE variant.card_id = c.id AND variant.source_provider = $4
+					)
+				))
+			))
 		), freshness AS (
-			SELECT
-				t.card_id,
-				t.provider_uuid,
-				t.tcgplayer_product_id,
-				max(related.imported_at) AS refreshed_at
-			FROM targets t
-			LEFT JOIN catalog_cards related
-				ON related.id = t.card_id
-				OR (
-					t.tcgplayer_product_id IS NOT NULL
-					AND related.tcgplayer_product_id::text = t.tcgplayer_product_id
-				)
-			GROUP BY t.card_id, t.provider_uuid, t.tcgplayer_product_id
+			SELECT DISTINCT ON (lookup_id) * FROM eligible
+			ORDER BY lookup_id, owned DESC, (card_id = ANY($1)) DESC, card_id
 		)
-		SELECT card_id, provider_uuid, tcgplayer_product_id
+		SELECT card_id, provider_uuid, tcgplayer_product_id,
+			card_id = $3 AND tcgplayer_product_id IS NOT NULL AND NOT EXISTS (
+				SELECT 1
+				FROM catalog_card_variants variant
+				JOIN price_observations observation ON observation.variant_id = variant.id
+				WHERE variant.card_id = freshness.card_id
+					AND observation.source_provider = $4
+					AND observation.observed_on < (now() AT TIME ZONE 'UTC')::date - 30
+			) AS needs_history_backfill, owned
 		FROM freshness
-		ORDER BY refreshed_at NULLS FIRST, card_id
+		WHERE $5::timestamptz IS NULL OR NOT owned OR refreshed_at < $5
+		ORDER BY owned DESC, refreshed_at NULLS FIRST, card_id
 		LIMIT $2
-	`, specialCardIDs, limit)
+	`, specialCardIDs, limit, ancientMewCardID, providerName, ownedCutoff)
 	if err != nil {
 		return nil, fmt.Errorf("select JustTCG refresh targets: %w", err)
 	}
 	defer rows.Close()
 
-	targets := make([]refreshTarget, 0, limit)
+	targets := make([]refreshTarget, 0, min(limit, freeTierBatchSize*maximumDailyRequestBudget))
 	for rows.Next() {
 		var target refreshTarget
 		if err := rows.Scan(
 			&target.CardID,
 			&target.ProviderUUID,
 			&target.TCGPlayerProductID,
+			&target.NeedsHistoryBackfill,
+			&target.Owned,
 		); err != nil {
 			return nil, fmt.Errorf("scan JustTCG refresh target: %w", err)
 		}
@@ -569,12 +630,16 @@ func saveBatch(
 ) (importStats, error) {
 	expectedUUIDs := make(map[string]struct{}, len(lookups))
 	expectedProducts := make(map[string]struct{}, len(lookups))
+	providerUUIDs := make([]string, 0, len(lookups))
+	exactProducts := make([]string, 0, len(lookups))
 	for _, lookup := range lookups {
 		if lookup.CardID != "" {
 			expectedUUIDs[lookup.CardID] = struct{}{}
+			providerUUIDs = append(providerUUIDs, lookup.CardID)
 		}
 		if lookup.TCGPlayerID != "" {
 			expectedProducts[lookup.TCGPlayerID] = struct{}{}
+			exactProducts = append(exactProducts, lookup.TCGPlayerID)
 		}
 	}
 
@@ -602,8 +667,9 @@ func saveBatch(
 			UPDATE catalog_cards
 			SET imported_at = now()
 			WHERE ($1 <> '' AND uuid = $1)
-				OR ($2::bigint IS NOT NULL AND tcgplayer_product_id = $2)
-		`, card.UUID, productID); err != nil {
+				OR ($2::bigint IS NOT NULL AND tcgplayer_product_id = $2
+					AND (nullif(uuid, '') IS NULL OR tcgplayer_product_id::text = ANY($3)))
+		`, card.UUID, productID, exactProducts); err != nil {
 			return importStats{}, fmt.Errorf("mark card %s refreshed: %w", card.ID, err)
 		}
 		stats.Cards++
@@ -649,6 +715,17 @@ func saveBatch(
 			}
 			stats.HistoricalObservations += historicalCount
 		}
+	}
+
+	// Successful responses may omit a lookup. Let those products move through
+	// the rotation without overwriting their saved prices.
+	if _, err := tx.Exec(ctx, `
+		UPDATE catalog_cards
+		SET imported_at = now()
+		WHERE (uuid = ANY($1) OR tcgplayer_product_id::text = ANY($2))
+			AND imported_at < now()
+	`, providerUUIDs, exactProducts); err != nil {
+		return importStats{}, fmt.Errorf("rotate completed JustTCG lookups: %w", err)
 	}
 
 	if err := saveObservations(ctx, tx, observations); err != nil {
@@ -823,24 +900,37 @@ func (client *justTCGClient) batch(ctx context.Context, lookups []batchLookup) (
 	if len(lookups) == 0 || len(lookups) > freeTierBatchSize {
 		return batchResponse{}, fmt.Errorf("JustTCG batch must contain 1-%d cards", freeTierBatchSize)
 	}
-	if err := client.wait(ctx); err != nil {
-		return batchResponse{}, err
-	}
 	body, err := json.Marshal(lookups)
 	if err != nil {
 		return batchResponse{}, fmt.Errorf("encode JustTCG batch: %w", err)
 	}
+	return client.fetch(ctx, http.MethodPost, url.Values{
+		"include_price_history": {"true"},
+		"priceHistoryDuration":  {client.historyWindow},
+	}, body)
+}
+
+func (client *justTCGClient) fullHistory(ctx context.Context, productID string) (batchResponse, error) {
+	return client.fetch(ctx, http.MethodGet, url.Values{
+		"tcgplayerId":           {productID},
+		"include_null_prices":   {"true"},
+		"include_price_history": {"true"},
+		"priceHistoryDuration":  {"1y"},
+	}, nil)
+}
+
+func (client *justTCGClient) fetch(ctx context.Context, method string, query url.Values, body []byte) (batchResponse, error) {
+	if err := client.wait(ctx); err != nil {
+		return batchResponse{}, err
+	}
 	endpoint, err := url.Parse(client.baseURL + "/cards")
 	if err != nil {
-		return batchResponse{}, fmt.Errorf("parse JustTCG batch URL: %w", err)
+		return batchResponse{}, fmt.Errorf("parse JustTCG cards URL: %w", err)
 	}
-	query := endpoint.Query()
-	query.Set("include_price_history", "true")
-	query.Set("priceHistoryDuration", client.historyWindow)
 	endpoint.RawQuery = query.Encode()
 	request, err := http.NewRequestWithContext(
 		ctx,
-		http.MethodPost,
+		method,
 		endpoint.String(),
 		bytes.NewReader(body),
 	)
@@ -854,7 +944,7 @@ func (client *justTCGClient) batch(ctx context.Context, lookups []batchLookup) (
 
 	response, err := client.httpClient.Do(request)
 	if err != nil {
-		return batchResponse{}, fmt.Errorf("request JustTCG batch: %w", err)
+		return batchResponse{}, fmt.Errorf("request JustTCG cards: %w", err)
 	}
 	defer response.Body.Close()
 	responseBody, err := io.ReadAll(io.LimitReader(response.Body, maximumResponseBytes))

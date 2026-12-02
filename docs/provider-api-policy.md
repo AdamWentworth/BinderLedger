@@ -59,6 +59,12 @@ quota response is never retried: total/monthly exhaustion pauses calls through
 the next configured billing-cycle boundary, while daily exhaustion pauses until
 the next UTC day.
 
+The current-price worker checks owned cards every two UTC dates by default.
+It groups duplicate lookup IDs, batches up to 20 cards, and gives remaining
+capacity to the oldest catalog data. Scheduled runs share the available quota
+across the remaining billing days, up to the existing daily cap. Historical
+backfills append or update observations by variant and date.
+
 - [Rate limits](https://justtcg.com/docs/rate-limits)
 - [Pricing and plan limits](https://justtcg.com/pricing)
 - [Commercial use guidelines](https://justtcg.com/docs/commercial-use)

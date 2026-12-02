@@ -32,6 +32,7 @@ func TestDatabaseBackedReadRoutes(t *testing.T) {
 	handler := New(pool, nil, t.TempDir(), t.TempDir())
 	for _, path := range []string{
 		"/api/health",
+		"/api/collection",
 		"/api/catalog/sets",
 		"/api/catalog/cards",
 		"/api/catalog/listings",
@@ -54,4 +55,5 @@ func TestDatabaseBackedReadRoutes(t *testing.T) {
 			}
 		})
 	}
+	t.Run("collection entry edits", func(t *testing.T) { exerciseCollectionEditing(t, pool, handler) })
 }

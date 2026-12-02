@@ -1,8 +1,8 @@
 # Frontend Development Handoff
 
-The normal development workstation runs only the Expo/React Native toolchain.
-The trusted authority host owns the API, PostgreSQL, vision worker, provider
-jobs, media, backups, and production deployment.
+Frontend work runs on the development workstation with Expo and React Native.
+Backend work can use an isolated local Go API and PostgreSQL. The trusted
+authority host owns production services, provider jobs, media, and backups.
 
 ## 1. Prerequisites
 
@@ -80,8 +80,8 @@ npm run export:web
 
 - The authority host owns all stateful services, provider schedules, media,
   backups, and deployment automation.
-- The development workstation owns source editing and local Metro/web preview
-  processes only.
+- The development workstation owns source editing, local previews, and isolated
+  development services.
 - Never run provider collectors, valuation jobs, or backup timers from the
   frontend workstation.
 - Never commit `.env`, `.env.local`, provider responses, scans, media, or
@@ -95,9 +95,53 @@ testing schema changes, authentication, catalog editing, or destructive flows.
 
 ## Optional Backend Work
 
-Backend work should be enabled explicitly and use an isolated local database.
-Follow the optional full-stack setup in the root README; never restore a
-development snapshot over production or enable production provider schedules.
+Use an isolated database for backend work. The Windows workflow below runs
+Go and PostgreSQL natively. The root README also describes the Compose setup
+for development that needs the vision worker.
+
+### Native Windows development
+
+Install PowerShell 7.4+, Go, Node.js, Python 3.11+, and the PostgreSQL 17
+binaries. Run `npm ci` in `apps/client` on a fresh checkout. The launcher
+finds PostgreSQL in the local state directory or on `PATH`. You can also pass
+`-PostgresBin` with the path to the PostgreSQL `bin` directory.
+
+Run these commands from the repository root in PowerShell.
+
+```powershell
+.\scripts\dev.ps1 start
+.\scripts\dev.ps1 refresh -CatalogApiUrl 'http://<trusted-api-host>:4000'
+.\scripts\dev.ps1 status
+```
+
+The preview is at <http://127.0.0.1:8087/collection>. For live editing, run
+`.\scripts\dev.ps1 web` and open <http://localhost:8082/collection>. It points
+Metro to the local API. Use `.\scripts\dev.ps1 start -BuildWeb` to rebuild the
+static preview and restart the API after changes. `.\scripts\dev.ps1 stop`
+stops the local API, preview, and PostgreSQL.
+
+The refresh uses read-only requests to the configured BinderLedger API. It
+updates local sets, cards, printings, condition prices, and grade benchmarks
+while preserving local collection data. Run `.\scripts\dev.ps1 refresh` to
+reuse the last configured origin. The local preview loads known printing
+images through that API. When you first open history for a variant, the preview
+copies its daily observations into local PostgreSQL, where all chart periods
+can reuse them. A catalog refresh lets a previously mirrored variant update the
+next time you open its history. Scan media uses separate development fixtures.
+
+Run `.\scripts\dev.ps1 import -CsvPath '<path-to-export>'` to preview a local
+collection import. Add `-ApplyCopies` with the exact preview count to save
+the matches into the local database.
+
+Use `.\scripts\dev.ps1 save-order` to back up the folder order by name to
+`%LOCALAPPDATA%\BinderLedger\collection-folder-order.json`. Once the folders
+are imported into a local database, use `.\scripts\dev.ps1 restore-order`
+to apply that order. Both commands accept `-OrderFile` to specify a file.
+
+PostgreSQL listens on `127.0.0.1:55433`. Local database files, credentials,
+catalog image links, and logs live under
+`%LOCALAPPDATA%\BinderLedger\collection-preview`. Production deployment,
+migrations, and approved production imports go through HomeOps.
 
 ## Handoff Reading Order
 

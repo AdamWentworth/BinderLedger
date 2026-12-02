@@ -8,9 +8,10 @@ import {
   ExternalLink,
   History,
   LineChart,
+  Pencil,
   X,
 } from 'lucide-react-native';
-import { useRef, useState } from 'react';
+import { type ReactNode, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Linking,
@@ -38,10 +39,14 @@ import {
 } from '@/lib/card-detail-utils';
 import {
   type CatalogListing,
+  type CollectionEntry,
   formatCurrency,
+  getCollectionEntryPricing,
   getVariantHistory,
+  marketConditions,
   type MarketPeriod,
   resolveImageURL,
+  type WatchlistCardTarget,
 } from '@/lib/api';
 
 type CardDetailModalProps = {
@@ -54,47 +59,95 @@ export function CardDetailModal({ listing, onClose }: CardDetailModalProps) {
   return <CardDetailContent key={listing.id} listing={listing} onClose={onClose} />;
 }
 
+type OwnedCardDetail = {
+  entry: CollectionEntry;
+  summary: ReactNode;
+  editor?: ReactNode;
+  onEdit: () => void;
+  onClose: () => void;
+};
+
+export function OwnedCardDetailModal({ entry, ...owned }: OwnedCardDetail) {
+  const pricing = useQuery({
+    queryKey: ['collection', 'pricing', entry.id, entry.edition, entry.finish, entry.language, entry.condition],
+    queryFn: ({ signal }) => getCollectionEntryPricing(entry.id, signal),
+  });
+  const listing: CatalogListing = pricing.data ?? {
+    id: String(entry.id),
+    cardId: entry.cardId,
+    name: entry.cardName,
+    number: entry.number,
+    rarity: null,
+    tcgplayerProductId: null,
+    imageUrl: null,
+    setId: '',
+    setName: entry.setName,
+    edition: entry.edition,
+    finish: entry.finish,
+    language: entry.language,
+    selectedVariantId: null,
+    currentPrice: null,
+    valuationKind: null,
+    priceQuality: { status: 'unavailable', asOf: null, reason: null },
+    variants: [],
+    valuationReferences: [],
+  };
+
+  return (
+    <CardDetailContent
+      key={entry.id}
+      listing={listing}
+      onClose={owned.onClose}
+      owned={{
+        ...owned,
+        entry,
+        pricingStatus: pricing.isPending ? 'loading' : pricing.isError || !pricing.data ? 'unavailable' : undefined,
+      }}
+    />
+  );
+}
+
 type CardDetailContentProps = {
   listing: CatalogListing;
   onClose: () => void;
+  owned?: OwnedCardDetail & { pricingStatus?: 'loading' | 'unavailable' };
 };
 
 type PriceView = 'conditions' | 'graded';
 
-function CardDetailContent({ listing, onClose }: CardDetailContentProps) {
+function CardDetailContent({ listing, onClose, owned }: CardDetailContentProps) {
   const { width } = useWindowDimensions();
   const compact = width < 680;
   const initialVariant =
     listing.variants.find(
       (variant) => variant.id === listing.selectedVariantId && variant.currentPrice !== null,
     ) ?? listing.variants.find((variant) => variant.currentPrice !== null);
-  const [selectedVariantID, setSelectedVariantID] = useState(initialVariant?.id ?? '');
+  const [historyVariantID, setHistoryVariantID] = useState<string>();
   const [period, setPeriod] = useState<MarketPeriod>('1m');
-  const [priceView, setPriceView] = useState<PriceView>('conditions');
+  const [priceView, setPriceView] = useState<PriceView>(owned?.entry.grader ? 'graded' : 'conditions');
   const scrollViewRef = useRef<ScrollView>(null);
   const historyOffset = useRef<number | null>(null);
   const pendingHistoryScroll = useRef(false);
-  const selectedVariant = listing.variants.find((variant) => variant.id === selectedVariantID);
+  const selectedVariant = listing.variants.find((variant) => variant.id === historyVariantID) ?? initialVariant;
+  const selectedVariantID = selectedVariant?.id ?? '';
+  const conditionRows = owned ? marketConditions.map((condition) =>
+    listing.variants.find((variant) => variant.condition === condition) ?? { id: condition, condition, currentPrice: null },
+  ) : listing.variants;
+  const image = owned?.entry.imageUrl ?? listing.imageUrl ?? owned?.entry.artworkUrl ?? null;
   const ungradedReference = listing.valuationReferences.find(
     (reference) => reference.kind === 'ungraded' && reference.isPrimary,
   );
   const valuationGroups = groupValuationReferences(listing.valuationReferences);
   const estimatedPricing = listing.valuationKind === 'ungraded_reference';
   const hasGradedPricing = valuationGroups.some((group) => group.graded.length > 0);
-  const conditionSource = listing.variants[0]?.sourceProvider ?? 'Unknown provider';
-  const hasQualityWarning =
-    listing.priceQuality.status !== 'current' || listing.priceQuality.reason !== null;
-  const watchlist = useWatchlistCardMembership({
-    cardId: listing.cardId,
-    edition: listing.edition,
-    finish: listing.finish,
-    language: listing.language,
-  });
+  const conditionSource = listing.variants[0]?.sourceProvider;
+  const hasQualityWarning = !owned?.pricingStatus &&
+    (listing.priceQuality.status !== 'current' || listing.priceQuality.reason !== null);
 
   const historyQuery = useQuery({
     queryKey: ['market', 'history', selectedVariantID, period],
     queryFn: ({ signal }) => getVariantHistory(selectedVariantID, period, signal),
-    enabled: priceView === 'conditions' && selectedVariantID !== '',
+    enabled: !owned?.editor && priceView === 'conditions' && selectedVariantID !== '',
     placeholderData: keepPreviousData,
   });
   const history = historyQuery.data;
@@ -109,7 +162,7 @@ function CardDetailContent({ listing, onClose }: CardDetailContentProps) {
 
   const selectVariant = (variantID: string) => {
     pendingHistoryScroll.current = true;
-    setSelectedVariantID(variantID);
+    setHistoryVariantID(variantID);
     if (historyOffset.current !== null) {
       requestAnimationFrame(scrollToHistory);
       pendingHistoryScroll.current = false;
@@ -130,19 +183,20 @@ function CardDetailContent({ listing, onClose }: CardDetailContentProps) {
         <View style={[styles.dialog, compact && styles.dialogCompact]}>
           <View style={styles.modalHeader}>
             <View style={styles.modalHeading}>
-              <Text style={styles.cardName}>{listing.name}</Text>
+              <Text accessibilityRole="header" style={styles.cardName}>{listing.name}</Text>
               <Text style={styles.cardMeta}>
-                {listing.setName} / {listing.number} / {listing.rarity ?? 'Unknown rarity'}
+                {owned
+                  ? [owned.entry.setName, owned.entry.number, listing.rarity].filter(Boolean).join(' / ')
+                  : `${listing.setName} / ${listing.number} / ${listing.rarity ?? 'Unknown rarity'}`}
               </Text>
             </View>
             <View style={styles.headerActions}>
-              <WatchButton
-                error={watchlist.error}
-                loading={watchlist.loading}
-                noun="card"
-                onPress={watchlist.toggle}
-                watched={watchlist.watched}
-              />
+              {owned ? !owned.editor && (
+                <Pressable accessibilityRole="button" onPress={owned.onEdit} style={styles.editButton}>
+                  <Pencil color={colors.brand} size={14} />
+                  <Text style={styles.editText}>Edit card</Text>
+                </Pressable>
+              ) : <CardWatchButton listing={listing} />}
               <Pressable
                 accessibilityLabel="Close card details"
                 accessibilityRole="button"
@@ -154,240 +208,277 @@ function CardDetailContent({ listing, onClose }: CardDetailContentProps) {
             </View>
           </View>
 
-          <ScrollView contentContainerStyle={styles.modalBody} ref={scrollViewRef}>
-            {hasQualityWarning ? (
-              <View style={styles.qualityNotice}>
-                {estimatedPricing ? (
-                  <BadgeDollarSign color={colors.brass} size={18} />
-                ) : listing.priceQuality.status === 'historical' ? (
-                  <History color={colors.warning} size={18} />
-                ) : (
-                  <CircleAlert color={colors.warning} size={18} />
-                )}
-                <Text style={styles.qualityNoticeText}>
-                  {priceQualityMessage(listing)}
-                </Text>
-              </View>
-            ) : null}
-
-            <View style={[styles.cardOverview, compact && styles.cardOverviewCompact]}>
-              <View style={[styles.detailImageFrame, compact && styles.detailImageFrameCompact]}>
-                {listing.imageUrl ? (
-                  <Image
-                    contentFit="contain"
-                    source={resolveImageURL(listing.imageUrl)}
-                    style={styles.detailImage}
-                  />
+          <ScrollView
+            key={owned?.editor ? 'edit' : 'details'}
+            contentContainerStyle={styles.modalBody}
+            keyboardShouldPersistTaps="handled"
+            ref={scrollViewRef}>
+            {owned?.editor ?? (
+              <>
+                {owned?.summary}
+                {owned?.pricingStatus ? (
+                  <View accessibilityLiveRegion="polite" style={styles.pricingStatus}>
+                    {owned.pricingStatus === 'loading' ? <ActivityIndicator color={colors.brand} /> : null}
+                    <Text style={styles.cardMeta}>
+                      {owned.pricingStatus === 'loading' ? 'Loading pricing…' : 'Catalog pricing is unavailable for this printing.'}
+                    </Text>
+                  </View>
                 ) : null}
-              </View>
+                {hasQualityWarning ? (
+                  <View style={styles.qualityNotice}>
+                    {estimatedPricing ? (
+                      <BadgeDollarSign color={colors.brass} size={18} />
+                    ) : listing.priceQuality.status === 'historical' ? (
+                      <History color={colors.warning} size={18} />
+                    ) : (
+                      <CircleAlert color={colors.warning} size={18} />
+                    )}
+                    <Text style={styles.qualityNoticeText}>
+                      {priceQualityMessage(listing)}
+                    </Text>
+                  </View>
+                ) : null}
 
-              <View style={styles.variantGroups}>
-                <View style={styles.variantGroup}>
-                  <Text style={styles.printing}>
-                    {listing.edition} / {listing.finish} / {listing.language}
-                  </Text>
-                  {hasGradedPricing ? (
-                    <View accessibilityRole="tablist" style={styles.priceTabs}>
-                      {(['conditions', 'graded'] as const).map((view) => {
-                        const selected = priceView === view;
-                        return (
-                          <Pressable
-                            accessibilityRole="tab"
-                            accessibilityState={{ selected }}
-                            key={view}
-                            onPress={() => setPriceView(view)}
-                            style={({ pressed }) => [
-                              styles.priceTab,
-                              selected && styles.priceTabSelected,
-                              pressed && styles.priceTabPressed,
-                            ]}>
-                            <Text
-                              style={[
-                                styles.priceTabText,
-                                selected && styles.priceTabTextSelected,
-                              ]}>
-                              {view === 'conditions' ? 'Conditions' : 'Graded'}
-                            </Text>
-                          </Pressable>
-                        );
-                      })}
-                    </View>
-                  ) : null}
+                <View style={[styles.cardOverview, compact && styles.cardOverviewCompact]}>
+                  <View style={[
+                    styles.detailImageFrame,
+                    compact && styles.detailImageFrameCompact,
+                    owned && compact && styles.detailImageFrameOwnedCompact,
+                  ]}>
+                    {image ? (
+                      <Image
+                        contentFit="contain"
+                        source={resolveImageURL(image)}
+                        style={styles.detailImage}
+                      />
+                    ) : null}
+                  </View>
 
-                  {priceView === 'graded' && hasGradedPricing ? (
-                    <>
-                      {valuationGroups.map((group, groupIndex) => (
-                        <View
-                          key={group.key}
-                          style={[
-                            styles.valuationGroup,
-                            groupIndex > 0 && styles.valuationGroupDivider,
-                          ]}>
-                          {group.variant ? (
-                            <Text style={styles.valuationVariant}>{group.variant}</Text>
-                          ) : null}
-                          {group.ungraded ? (
-                            <View style={[styles.variantRow, styles.estimateRow]}>
-                              <View>
-                                <Text style={styles.estimateLabel}>Ungraded benchmark</Text>
-                                <Text style={styles.estimateMeta}>Exact printing</Text>
-                              </View>
-                              <Text style={styles.estimateAmount}>
-                                {formatCurrency(group.ungraded.amount)}
-                              </Text>
-                            </View>
-                          ) : null}
-                          <Text style={styles.gradeHeading}>Grade benchmarks</Text>
-                          {group.graded.map((reference) => (
-                            <View key={reference.id} style={styles.variantRow}>
-                              <Text style={styles.condition}>{reference.label}</Text>
-                              <Text
-                                style={[
-                                  styles.variantPrice,
-                                  reference.amount === null && styles.variantPriceUnavailable,
+                  <View style={styles.variantGroups}>
+                    <View style={styles.variantGroup}>
+                      <Text style={styles.printing}>
+                        {listing.edition} / {listing.finish} / {listing.language}
+                      </Text>
+                      {hasGradedPricing || owned ? (
+                        <View accessibilityRole="tablist" style={styles.priceTabs}>
+                          {(['conditions', 'graded'] as const).map((view) => {
+                            const selected = priceView === view;
+                            return (
+                              <Pressable
+                                accessibilityRole="tab"
+                                aria-selected={selected}
+                                key={view}
+                                onPress={() => setPriceView(view)}
+                                style={({ pressed }) => [
+                                  styles.priceTab,
+                                  selected && styles.priceTabSelected,
+                                  pressed && styles.priceTabPressed,
                                 ]}>
-                                {reference.amount === null
-                                  ? 'Unavailable'
-                                  : formatCurrency(reference.amount)}
-                              </Text>
+                                <Text
+                                  style={[
+                                    styles.priceTabText,
+                                    selected && styles.priceTabTextSelected,
+                                  ]}>
+                                  {view === 'conditions' ? 'Conditions' : 'Graded'}
+                                </Text>
+                              </Pressable>
+                            );
+                          })}
+                        </View>
+                      ) : null}
+
+                      {priceView === 'graded' ? (
+                        <>
+                          {!hasGradedPricing && owned?.pricingStatus !== 'loading' ? (
+                            <Text style={styles.cardMeta}>No grade benchmarks are available for this printing.</Text>
+                          ) : null}
+                          {valuationGroups.map((group, groupIndex) => (
+                            <View
+                              key={group.key}
+                              style={[
+                                styles.valuationGroup,
+                                groupIndex > 0 && styles.valuationGroupDivider,
+                              ]}>
+                              {group.variant ? (
+                                <Text style={styles.valuationVariant}>{group.variant}</Text>
+                              ) : null}
+                              {group.ungraded ? (
+                                <View style={[styles.variantRow, styles.estimateRow]}>
+                                  <View>
+                                    <Text style={styles.estimateLabel}>Ungraded benchmark</Text>
+                                    <Text style={styles.estimateMeta}>Exact printing</Text>
+                                  </View>
+                                  <Text style={styles.estimateAmount}>
+                                    {formatCurrency(group.ungraded.amount)}
+                                  </Text>
+                                </View>
+                              ) : null}
+                              <Text style={styles.gradeHeading}>Grade benchmarks</Text>
+                              {group.graded.map((reference) => (
+                                <View key={reference.id} style={styles.variantRow}>
+                                  <Text style={styles.condition}>{reference.label}</Text>
+                                  <Text
+                                    style={[
+                                      styles.variantPrice,
+                                      reference.amount === null && styles.variantPriceUnavailable,
+                                    ]}>
+                                    {reference.amount === null
+                                      ? 'Unavailable'
+                                      : formatCurrency(reference.amount)}
+                                  </Text>
+                                </View>
+                              ))}
+                              <View style={styles.sourceAttribution}>
+                                <Pressable
+                                  accessibilityLabel={`Open this ${group.sourceName} valuation source`}
+                                  accessibilityRole="link"
+                                  onPress={() => void Linking.openURL(group.sourceUrl)}
+                                  style={({ pressed }) => [
+                                    styles.sourceLink,
+                                    pressed && styles.sourceLinkPressed,
+                                  ]}>
+                                  <Text style={styles.sourceLinkText}>{group.sourceName}</Text>
+                                  <ExternalLink color={colors.brand} size={13} strokeWidth={2} />
+                                </Pressable>
+                                <Text style={styles.estimateFootnote}>
+                                  Snapshot from {formatQualityDate(group.checkedOn)}. Values are
+                                  independent of the raw-card condition prices.
+                                </Text>
+                              </View>
                             </View>
                           ))}
-                          <View style={styles.sourceAttribution}>
-                            <Pressable
-                              accessibilityLabel={`Open this ${group.sourceName} valuation source`}
-                              accessibilityRole="link"
-                              onPress={() => void Linking.openURL(group.sourceUrl)}
-                              style={({ pressed }) => [
-                                styles.sourceLink,
-                                pressed && styles.sourceLinkPressed,
-                              ]}>
-                              <Text style={styles.sourceLinkText}>{group.sourceName}</Text>
-                              <ExternalLink color={colors.brand} size={13} strokeWidth={2} />
-                            </Pressable>
-                            <Text style={styles.estimateFootnote}>
-                              Snapshot from {formatQualityDate(group.checkedOn)}. Values are
-                              independent of the raw-card condition prices.
-                            </Text>
-                          </View>
-                        </View>
-                      ))}
-                    </>
-                  ) : (
-                    <>
-                      {listing.variants.map((variant) => {
-                        const selected = variant.id === selectedVariantID;
-                        const historyAvailable = variant.currentPrice !== null;
-                        return (
-                          <Pressable
-                            accessibilityLabel={`View ${listing.edition} ${listing.finish} ${variant.condition} price history`}
-                            accessibilityRole="button"
-                            accessibilityState={{ disabled: !historyAvailable, selected }}
-                            disabled={!historyAvailable}
-                            key={variant.id}
-                            onPress={() => selectVariant(variant.id)}
-                            style={({ pressed }) => [
-                              styles.variantRow,
-                              selected && styles.variantRowSelected,
-                              pressed && styles.variantRowPressed,
-                            ]}>
-                            <Text style={[styles.condition, selected && styles.conditionSelected]}>
-                              {variant.condition}
-                            </Text>
-                            <View style={styles.variantValue}>
-                              <Text
-                                style={[
-                                  styles.variantPrice,
-                                  selected && styles.variantPriceSelected,
-                                  !historyAvailable && styles.variantPriceUnavailable,
+                        </>
+                      ) : (
+                        <>
+                          {conditionRows.map((variant) => {
+                            const selected = variant.id === selectedVariantID;
+                            const historyAvailable = variant.currentPrice !== null;
+                            return (
+                              <Pressable
+                                accessibilityLabel={`View ${listing.edition} ${listing.finish} ${variant.condition} price history`}
+                                accessibilityRole="button"
+                                accessibilityState={{ disabled: !historyAvailable, selected }}
+                                disabled={!historyAvailable}
+                                key={variant.id}
+                                onPress={() => selectVariant(variant.id)}
+                                style={({ pressed }) => [
+                                  styles.variantRow,
+                                  selected && styles.variantRowSelected,
+                                  pressed && styles.variantRowPressed,
                                 ]}>
-                                {historyAvailable
-                                  ? formatCurrency(variant.currentPrice)
-                                  : 'Unavailable'}
-                              </Text>
-                              {historyAvailable ? (
-                                <ChevronRight
-                                  color={selected ? colors.brand : colors.textMuted}
-                                  size={17}
-                                />
-                              ) : null}
-                            </View>
-                          </Pressable>
-                        );
-                      })}
-                      {conditionSource !== 'JustTCG' ? (
-                        <Text style={styles.estimateFootnote}>
-                          Condition prices supplied by {conditionSource} for this exact printing.
-                        </Text>
-                      ) : null}
-                      {estimatedPricing && ungradedReference ? (
-                        <Text style={styles.estimateFootnote}>
-                          Catalog sorting uses the {formatCurrency(ungradedReference.amount)} ungraded
-                          benchmark because these condition values carry a provider warning.
-                        </Text>
-                      ) : null}
-                    </>
-                  )}
+                                <Text style={[styles.condition, selected && styles.conditionSelected]}>
+                                  {variant.condition}
+                                </Text>
+                                <View style={styles.variantValue}>
+                                  <Text
+                                    style={[
+                                      styles.variantPrice,
+                                      selected && styles.variantPriceSelected,
+                                      !historyAvailable && styles.variantPriceUnavailable,
+                                    ]}>
+                                    {historyAvailable
+                                      ? formatCurrency(variant.currentPrice)
+                                      : 'Unavailable'}
+                                  </Text>
+                                  {historyAvailable ? (
+                                    <ChevronRight
+                                      color={selected ? colors.brand : colors.textMuted}
+                                      size={17}
+                                    />
+                                  ) : null}
+                                </View>
+                              </Pressable>
+                            );
+                          })}
+                          {conditionSource && conditionSource !== 'JustTCG' ? (
+                            <Text style={styles.estimateFootnote}>
+                              Condition prices supplied by {conditionSource} for this exact printing.
+                            </Text>
+                          ) : null}
+                          {estimatedPricing && ungradedReference ? (
+                            <Text style={styles.estimateFootnote}>
+                              Catalog sorting uses the {formatCurrency(ungradedReference.amount)} ungraded
+                              benchmark because these condition values carry a provider warning.
+                            </Text>
+                          ) : null}
+                        </>
+                      )}
+                    </View>
+                  </View>
                 </View>
-              </View>
-            </View>
 
-            {priceView === 'conditions' && selectedVariant ? (
-              <View onLayout={placeHistory} style={styles.historySection}>
-                <View style={[styles.historyHeader, compact && styles.historyHeaderCompact]}>
-                  <View style={styles.historyHeading}>
-                    <View style={styles.historyTitleRow}>
-                      <LineChart color={colors.brand} size={18} />
-                      <Text style={styles.historyTitle}>Market history</Text>
-                      {history && history.signal !== 'regular' ? (
-                        <View style={styles.historySignal}>
-                          <AlertTriangle color={colors.warning} size={13} />
-                          <Text style={styles.historySignalText}>
-                            {history.signal === 'volatile' ? 'High volatility' : 'Limited history'}
+                {priceView === 'conditions' && selectedVariant ? (
+                  <View onLayout={placeHistory} style={styles.historySection}>
+                    <View style={[styles.historyHeader, compact && styles.historyHeaderCompact]}>
+                      <View style={styles.historyHeading}>
+                        <View style={styles.historyTitleRow}>
+                          <LineChart color={colors.brand} size={18} />
+                          <Text style={styles.historyTitle}>Market history</Text>
+                          {history && history.signal !== 'regular' ? (
+                            <View style={styles.historySignal}>
+                              <AlertTriangle color={colors.warning} size={13} />
+                              <Text style={styles.historySignalText}>
+                                {history.signal === 'volatile' ? 'High volatility' : 'Limited history'}
+                              </Text>
+                            </View>
+                          ) : null}
+                        </View>
+                        <Text style={styles.historyVariant}>
+                          {listing.edition} / {listing.finish} / {selectedVariant.condition}
+                        </Text>
+                      </View>
+                      {history ? (
+                        <View style={[styles.historyStats, compact && styles.historyStatsCompact]}>
+                          <Text style={styles.historyPrice}>{formatCurrency(history.endPrice)}</Text>
+                          <MarketMovementValue
+                            amount={history.changeAmount}
+                            mode="amount"
+                            percent={history.changePercent}
+                            prominent
+                          />
+                          <Text style={styles.observationCount}>
+                            {history.points.length} observations
                           </Text>
                         </View>
                       ) : null}
                     </View>
-                    <Text style={styles.historyVariant}>
-                      {listing.edition} / {listing.finish} / {selectedVariant.condition}
-                    </Text>
-                  </View>
-                  {history ? (
-                    <View style={[styles.historyStats, compact && styles.historyStatsCompact]}>
-                      <Text style={styles.historyPrice}>{formatCurrency(history.endPrice)}</Text>
-                      <MarketMovementValue
-                        amount={history.changeAmount}
-                        mode="amount"
-                        percent={history.changePercent}
-                        prominent
-                      />
-                      <Text style={styles.observationCount}>
-                        {history.points.length} observations
-                      </Text>
+
+                    <View style={styles.periodControl}>
+                      <MarketPeriodControl onChange={setPeriod} period={period} />
                     </View>
-                  ) : null}
-                </View>
 
-                <View style={styles.periodControl}>
-                  <MarketPeriodControl onChange={setPeriod} period={period} />
-                </View>
-
-                {historyQuery.isError ? (
-                  <View style={styles.historyStatus}>
-                    <Text style={styles.historyStatusText}>Price history is unavailable.</Text>
+                    {historyQuery.isError ? (
+                      <View style={styles.historyStatus}>
+                        <Text style={styles.historyStatusText}>Price history is unavailable.</Text>
+                      </View>
+                    ) : historyQuery.isFetching || !history ? (
+                      <View style={styles.historyStatus}>
+                        <ActivityIndicator color={colors.brand} />
+                      </View>
+                    ) : (
+                      <PriceHistoryChart points={history.points} />
+                    )}
                   </View>
-                ) : historyQuery.isFetching || !history ? (
-                  <View style={styles.historyStatus}>
-                    <ActivityIndicator color={colors.brand} />
-                  </View>
-                ) : (
-                  <PriceHistoryChart points={history.points} />
-                )}
-              </View>
-            ) : null}
+                ) : null}
+              </>
+            )}
           </ScrollView>
         </View>
       </SafeAreaView>
     </Modal>
+  );
+}
+
+function CardWatchButton({ listing }: { listing: WatchlistCardTarget }) {
+  const watchlist = useWatchlistCardMembership(listing);
+  return (
+    <WatchButton
+      error={watchlist.error}
+      loading={watchlist.loading}
+      noun="card"
+      onPress={watchlist.toggle}
+      watched={watchlist.watched}
+    />
   );
 }
 
@@ -440,6 +531,18 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     gap: spacing.sm,
   },
+  editButton: {
+    alignItems: 'center',
+    backgroundColor: colors.surfaceRaised,
+    borderColor: colors.border,
+    borderRadius: 6,
+    borderWidth: 1,
+    flexDirection: 'row',
+    gap: spacing.xs,
+    minHeight: 36,
+    paddingHorizontal: spacing.sm,
+  },
+  editText: { color: colors.text, fontSize: 12, fontWeight: '800' },
   cardName: {
     color: colors.text,
     fontSize: 22,
@@ -463,6 +566,7 @@ const styles = StyleSheet.create({
     gap: spacing.lg,
     padding: spacing.lg,
   },
+  pricingStatus: { alignItems: 'center', flexDirection: 'row', gap: spacing.sm },
   qualityNotice: {
     alignItems: 'flex-start',
     backgroundColor: colors.warningSurface,
@@ -501,6 +605,7 @@ const styles = StyleSheet.create({
     maxWidth: 280,
     width: '76%',
   },
+  detailImageFrameOwnedCompact: { width: 152 },
   detailImage: {
     height: '100%',
     width: '100%',

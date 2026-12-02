@@ -211,7 +211,14 @@ export const createCollectionService = ({ client, fresh, outputDirectory }) => {
     const collectibleInventory = inventory.filter(
       (card) => !isSealedProduct(card) && !excludedCardsById.has(card.id),
     );
-    const historyResult = await fetchFullHistoryBySearch(set.id, collectibleInventory);
+    if (target.minimumCards && collectibleInventory.length < target.minimumCards) {
+      throw new Error(
+        `${set.name} returned ${collectibleInventory.length} cards; expected at least ${target.minimumCards}.`,
+      );
+    }
+    const historyResult = target.historyFromSetPages
+      ? { cards: collectibleInventory, plannedQueries: [] }
+      : await fetchFullHistoryBySearch(set.id, collectibleInventory);
     const cards = historyResult.cards;
     const printingFamilyCoverage = validatePrintingFamilyCoverage(cards, target, set.name);
     const collection = {
@@ -225,7 +232,9 @@ export const createCollectionService = ({ client, fresh, outputDirectory }) => {
         includeNullPrices: true,
         priceHistoryDuration: "1y",
       },
-      collectionMethod: "verified inventory followed by non-overlapping prefix searches",
+      collectionMethod: target.historyFromSetPages
+        ? "paginated set history"
+        : "verified inventory followed by non-overlapping prefix searches",
       scope: target.scope,
       expectedPrintings: target.expectedPrintings,
       requiredPrintingFamilies: target.requiredPrintingFamilies ?? [],

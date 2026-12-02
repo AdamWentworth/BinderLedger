@@ -9,6 +9,54 @@ export type Health = {
   database: 'ok' | 'unavailable';
 };
 
+export type CollectionFolder = {
+  id: number;
+  name: string;
+  coverUrl: string | null;
+  coverEntryId: number | null;
+};
+
+export type CollectionOverview = {
+  folders: CollectionFolder[];
+  entries: CollectionEntry[];
+};
+
+export type CollectionEntry = {
+  id: number;
+  cardId: string;
+  cardName: string;
+  number: string | null;
+  setName: string;
+  setSymbolUrl: string | null;
+  imageUrl: string | null;
+  artworkUrl: string | null;
+  folder: string;
+  quantity: number;
+  edition: string;
+  finish: string;
+  language: string;
+  condition: MarketCondition | null;
+  grader: string | null;
+  grade: string | null;
+  purchaseAmount: string | null;
+  purchasedOn: string | null;
+  unitPrice: number | null;
+  priceDate: string | null;
+};
+
+export type CollectionPrinting = Pick<CollectionEntry, 'edition' | 'finish' | 'language'>;
+
+export type CollectionEntryEdit = {
+  folderId: number;
+  quantity: number;
+  condition: MarketCondition | null;
+  grader?: string;
+  grade?: string;
+  purchaseAmount: string | null;
+  purchasedOn: string | null;
+  printing?: CollectionPrinting;
+};
+
 export type CatalogSet = {
   id: string;
   name: string;
@@ -126,12 +174,9 @@ export type MarketMovementDirection = 'all' | 'gainers' | 'decliners';
 
 export type MarketEdition = '' | 'First Edition' | 'Unlimited';
 
-export type MarketCondition =
-  | 'Near Mint'
-  | 'Lightly Played'
-  | 'Moderately Played'
-  | 'Heavily Played'
-  | 'Damaged';
+export const marketConditions = ['Near Mint', 'Lightly Played', 'Moderately Played', 'Heavily Played', 'Damaged'] as const;
+
+export type MarketCondition = (typeof marketConditions)[number];
 
 export type MarketSignal = 'regular' | 'volatile' | 'limited';
 
@@ -427,6 +472,71 @@ export async function getHealth(signal?: AbortSignal): Promise<Health> {
     throw new Error(`BinderLedger API returned ${response.status}`);
   }
   return response.json() as Promise<Health>;
+}
+
+export async function getCollection(signal?: AbortSignal): Promise<CollectionOverview> {
+  const response = await fetch(`${apiURL}/api/collection`, { signal });
+  if (!response.ok) {
+    throw new Error('Collection request failed');
+  }
+  return response.json() as Promise<CollectionOverview>;
+}
+
+export async function getCollectionEntryPrintings(id: number, signal?: AbortSignal): Promise<CollectionPrinting[]> {
+  const response = await fetch(`${apiURL}/api/collection/entries/${id}/printings`, { signal });
+  if (!response.ok) throw new Error('Catalog printings could not be loaded.');
+  return response.json() as Promise<CollectionPrinting[]>;
+}
+
+export async function getCollectionEntryPricing(id: number, signal?: AbortSignal): Promise<CatalogListing | null> {
+  const response = await fetch(`${apiURL}/api/collection/entries/${id}/pricing`, { signal });
+  if (!response.ok) throw new Error('Card pricing is unavailable.');
+  return response.json() as Promise<CatalogListing | null>;
+}
+
+export async function updateCollectionEntry(id: number, edit: CollectionEntryEdit): Promise<void> {
+  const response = await fetch(`${apiURL}/api/collection/entries/${id}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(edit),
+  });
+  if (!response.ok) {
+    const body = (await response.json().catch(() => null)) as { error?: string } | null;
+    throw new Error(body?.error ?? 'The card details could not be saved.');
+  }
+}
+
+export async function saveCollectionFolderOrder(folderIds: number[]): Promise<void> {
+  const response = await fetch(`${apiURL}/api/collection/folders/order`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ folderIds }),
+  });
+  if (!response.ok) {
+    const body = (await response.json().catch(() => null)) as { error?: string } | null;
+    throw new Error(body?.error ?? 'The folder order could not be saved.');
+  }
+}
+
+export async function setCollectionFolderCover(
+  folderId: number,
+  source: { uri: string; file?: File } | number | null,
+): Promise<void> {
+  const request = typeof source === 'number'
+    ? {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ entryId: source }),
+      }
+    : {
+        method: source ? 'POST' : 'DELETE',
+        body: source ? (source.file ?? new ExpoFile(source.uri)) : undefined,
+      };
+  const response = await expoFetch(`${apiURL}/api/collection/folders/${folderId}/cover`, request);
+  if (!response.ok) {
+    const body = (await response.json().catch(() => null)) as { error?: string } | null;
+    throw new Error(body?.error ?? 'The folder cover could not be saved.');
+  }
 }
 
 export async function getCatalogSets(signal?: AbortSignal): Promise<CatalogSet[]> {

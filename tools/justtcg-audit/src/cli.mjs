@@ -17,6 +17,7 @@ const cacheDirectory = path.resolve(
 const scopePath = path.join(projectDirectory, "config", "scope.json");
 const fresh = process.argv.includes("--fresh");
 const commandName = process.argv[2];
+const popSeriesNumbers = process.argv.slice(3).filter((arg) => arg !== "--fresh");
 
 const supportedCommands = [
   "check-key",
@@ -26,12 +27,20 @@ const supportedCommands = [
   "collect-kanto",
   "collect-machamp",
   "collect-legacy",
+  "collect-early-diamond-pearl",
+  "collect-pop-series",
+  "collect-pop-series-1",
   "audit",
 ];
 if (!supportedCommands.includes(commandName)) {
   console.error(
-    "Usage: node src/cli.mjs <check-key|discover|sample|collect-base|collect-kanto|collect-machamp|collect-legacy|audit> [--fresh]",
+    `Usage: node src/cli.mjs <${supportedCommands.join("|")}> [--fresh]`,
   );
+  process.exit(1);
+}
+if (commandName === "collect-pop-series" &&
+    (!popSeriesNumbers.length || popSeriesNumbers.some((arg) => !/^[1-9]$/.test(arg)))) {
+  console.error("Provide one or more POP Series numbers from 1 to 9.");
   process.exit(1);
 }
 
@@ -136,6 +145,9 @@ const commands = new Map([
   ["collect-kanto", collectionCommands.collectKantoSets],
   ["collect-machamp", collectionCommands.collectMachampAliases],
   ["collect-legacy", collectionCommands.collectLegacySets],
+  ["collect-early-diamond-pearl", collectionCommands.collectEarlyDiamondPearl],
+  ["collect-pop-series", () => collectionCommands.collectPopSeries(popSeriesNumbers.map(Number))],
+  ["collect-pop-series-1", () => collectionCommands.collectPopSeries([1])],
   ["audit", probeCommands.auditScope],
 ]);
 

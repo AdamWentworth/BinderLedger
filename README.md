@@ -131,6 +131,7 @@ apps/client/                 Expo + React Native universal client
 cmd/api/                     Go JSON API
 cmd/migrate/                 Embedded PostgreSQL migration command
 cmd/import-justtcg/          Idempotent catalog and history importer
+cmd/import-collection/       Private CSV preview and owned-card import
 cmd/refresh-justtcg/         Rotating current-price refresh worker
 cmd/backfill-pkmnprices/     Controlled API fallback worker
 internal/                    API, catalog, market, scan, and DB packages
@@ -277,8 +278,10 @@ publishes CycloneDX software bills of materials for the CI-approved image set.
 
 ## 🧱 Optional Isolated Full Stack
 
-Backend work should use an isolated development database. Additional
-requirements are Docker Compose, Go 1.26+, and PostgreSQL 17 client tools.
+Backend work should use an isolated development database. See the
+[native Windows workflow](docs/development-handoff.md#native-windows-development)
+for local PostgreSQL, catalog refresh, and web development. The Compose setup
+below also supports running the vision worker.
 
 ```bash
 cp .env.example .env
@@ -305,6 +308,7 @@ go run ./cmd/api
 | Area | Routes |
 | --- | --- |
 | Health | `GET /api/health` |
+| My Collection | `GET /api/collection`, `PATCH /api/collection/entries/{entryID}`, pricing and printing choices under `/api/collection/entries/{entryID}`, folder order and cover routes under `/api/collection/folders` |
 | Catalog | `GET /api/catalog/sets`, `GET /api/catalog/cards`, `GET /api/catalog/listings` |
 | Set pricing | `GET /api/catalog/sets/{setID}/pricing` |
 | Images | `GET /api/catalog/images/{filename}` |
@@ -318,6 +322,34 @@ Market periods are `1d`, `1w`, `1m`, `1y`, and `all`. Prices preserve market
 condition instead of blending observations across conditions.
 
 ---
+
+## My Collection
+
+My Collection opens on artwork banners with card counts and folder totals.
+Open **All my cards** or a folder for an image gallery with set symbols,
+quantities, and market prices per card. Search, sort, or filter by condition.
+Open a card to compare catalog prices by condition and available grades for
+its exact printing. Choose **Edit card** to change its folder, raw condition
+or slab grade, quantity, catalog printing, or purchase details. In a folder,
+you can also use a card's artwork as the cover.
+The folder cover control also accepts an uploaded image. Drag folders to a new
+spot, then use **Save order** to keep the arrangement. Collection values use
+condition-specific prices or benchmarks for the exact grading company and grade
+where they are available in BinderLedger's catalog.
+Returns compare priced cards with recorded positive purchase costs using USD.
+
+Against a migrated development database with catalog data, preview an export
+before importing its matched cards:
+
+```bash
+go run ./cmd/import-collection -csv "/path/to/collection.csv"
+go run ./cmd/import-collection -csv "/path/to/collection.csv" -apply-copies <matched-copy-count>
+```
+
+The default preview is read-only. Applying requires the preview's exact matched
+copy count. It creates all folder names from the export and adds the cards
+that resolve to a unique catalog printing. Reapplying the same file preserves
+custom covers and avoids duplicate copies. Keep personal exports outside Git.
 
 ## 📈 Catalog and Pricing Data
 
@@ -395,7 +427,7 @@ in the private HomeOps repository rather than this public application repo.
 ## 🧭 Roadmap
 
 - Complete the approved pre-Diamond-and-Pearl catalog expansion.
-- Add accounts, ownership, named lists, and personal collection imports.
+- Add accounts, named collections, and editing for owned cards.
 - Introduce isolated staging before destructive or multi-user workflows.
 - Expand recognition evaluation with trustworthy real-device photographs.
 - Resolve provider-plan and image-rights requirements before wider release.

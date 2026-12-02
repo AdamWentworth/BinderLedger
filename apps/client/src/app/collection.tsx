@@ -321,7 +321,7 @@ export default function CollectionScreen() {
     <GestureHandlerRootView style={styles.gestureRoot}>
       <Screen
         title="My collection"
-        subtitle={orderDraft ? 'Drag folders into place, then save your order.' : undefined}
+        subtitle={orderDraft ? 'Drag folders by their top-right handles, then save your order.' : undefined}
         condensed
         scrollRef={scrollRef}
         onScroll={({ nativeEvent }) => { scrollOffset.current = nativeEvent.contentOffset.y; }}

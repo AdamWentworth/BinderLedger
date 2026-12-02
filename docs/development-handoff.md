@@ -54,12 +54,10 @@ offline, install the standalone `preview` APK:
 npx eas-cli@latest build --platform android --profile preview
 ```
 
-The preview build uses the EAS `preview` environment and update channel. Publish
-compatible TypeScript, styling, and asset changes without rebuilding the APK:
-
-```bash
-npx eas-cli@latest update --channel preview --environment preview --message "Describe the checkpoint"
-```
+The preview build uses the EAS `preview` environment and update channel.
+HomeOps publishes the Android bundle from the verified Ubuntu release when a
+finished preview APK matches its runtime fingerprint. Use a fresh preview
+APK whenever the fingerprint changes, and increase its Android `versionCode`.
 
 The production host remains responsible for the API and application data; the
 installed phone runs the native frontend bundle and checks Expo's update service

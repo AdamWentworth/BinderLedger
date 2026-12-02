@@ -2,7 +2,7 @@
   "expo": {
     "name": "BinderLedger",
     "slug": "binderledger",
-    "version": "1.0.0",
+    "version": "1.0.1",
     "orientation": "portrait",
     "icon": "./assets/images/binderledger-icon-circle.png",
     "scheme": "binderledger",
@@ -12,7 +12,7 @@
       "bundleIdentifier": "com.adamwentworth.binderledger"
     },
     "android": {
-      "versionCode": 3,
+      "versionCode": 4,
       "adaptiveIcon": {
         "backgroundColor": "#06182F",
         "foregroundImage": "./assets/images/binderledger-icon-circle.png"
@@ -81,7 +81,7 @@
       "url": "https://u.expo.dev/45908809-1cea-47e6-bd90-3a0a94a23f7e"
     },
     "runtimeVersion": {
-      "policy": "appVersion"
+      "policy": "fingerprint"
     }
   }
 }

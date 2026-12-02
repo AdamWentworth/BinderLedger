@@ -56,11 +56,11 @@ describe('Expo branding configuration', () => {
   });
 
   it('increments the Android package when the native update runtime changes', () => {
-    expect(config.expo.android.versionCode).toBeGreaterThanOrEqual(3);
+    expect(config.expo.android.versionCode).toBeGreaterThanOrEqual(4);
   });
 
   it('keeps checkpoint builds on an installable preview update channel', () => {
-    expect(config.expo.runtimeVersion.policy).toBe('appVersion');
+    expect(config.expo.runtimeVersion.policy).toBe('fingerprint');
     expect(config.expo.updates.url).toBe(
       'https://u.expo.dev/45908809-1cea-47e6-bd90-3a0a94a23f7e',
     );

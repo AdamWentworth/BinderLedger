@@ -207,7 +207,7 @@ npx eas-cli@latest build --platform android --profile preview
 
 After a successful Ubuntu deployment, the private HomeOps workflow publishes
 the Android frontend from the same commit to the Expo `preview` channel when
-Expo has a finished preview APK with a matching runtime fingerprint. To
+its runtime fingerprint matches the signed preview APK registered in HomeOps. To
 publish a compatible checkpoint manually:
 
 ```bash

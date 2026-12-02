@@ -205,16 +205,18 @@ HTTP API; do not distribute it for use on untrusted networks.
 npx eas-cli@latest build --platform android --profile preview
 ```
 
-Publish later non-native frontend checkpoints to the installed app without
-rebuilding the APK:
+After a successful Ubuntu deployment, the private HomeOps workflow publishes
+the Android frontend from the same commit to the Expo `preview` channel when
+Expo has a finished preview APK with a matching runtime fingerprint. To
+publish a compatible checkpoint manually:
 
 ```bash
-npx eas-cli@latest update --channel preview --environment preview --message "Describe the checkpoint"
+npx eas-cli@latest update --platform android --channel preview --environment preview --message "Describe the checkpoint"
 ```
 
 The app downloads a compatible update after launch and applies it on a later
-cold start. Native dependency, permission, Expo configuration, or runtime
-changes still require a new APK and an app-version increment.
+cold start. A changed Android runtime fingerprint requires a new preview APK.
+Increase the Android `versionCode` for each replacement APK.
 
 > [!WARNING]
 > When the configured API is production, watchlist mutations, scan uploads,

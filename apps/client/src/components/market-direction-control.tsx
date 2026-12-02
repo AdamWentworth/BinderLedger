@@ -7,6 +7,7 @@ import { type MarketMovementDirection } from '@/lib/api';
 type MarketDirectionControlProps = {
   direction: MarketMovementDirection;
   onChange: (direction: MarketMovementDirection) => void;
+  includeAll?: boolean;
 };
 
 const directions = [
@@ -15,15 +16,15 @@ const directions = [
   { key: 'decliners' as const, label: 'Decliners', Icon: ArrowDownRight },
 ];
 
-export function MarketDirectionControl({ direction, onChange }: MarketDirectionControlProps) {
+export function MarketDirectionControl({ direction, onChange, includeAll = true }: MarketDirectionControlProps) {
   return (
     <View accessibilityLabel="Movement direction" accessibilityRole="tablist" style={styles.options}>
-      {directions.map(({ key, label, Icon }) => {
+      {directions.filter(({ key }) => includeAll || key !== 'all').map(({ key, label, Icon }) => {
         const selected = direction === key;
         return (
           <Pressable
             accessibilityRole="tab"
-            accessibilityState={{ selected }}
+            aria-selected={selected}
             key={key}
             onPress={() => onChange(key)}
             style={({ pressed }) => [

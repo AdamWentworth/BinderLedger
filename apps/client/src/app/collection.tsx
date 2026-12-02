@@ -1,36 +1,55 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Image } from 'expo-image';
 import { launchImageLibraryAsync, type ImagePickerAsset } from 'expo-image-picker';
+import { router, useLocalSearchParams } from 'expo-router';
 import {
   Folder,
+  FolderPlus,
   Image as ImageIcon,
   ImagePlus,
   ListOrdered,
+  TrendingUp,
 } from 'lucide-react-native';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, type ScrollView, StyleSheet, Text, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 
-import { CollectionCardGallery, matchesCollectionCard } from '@/components/collection-card-gallery';
+import { CollectionFolderNameEditor } from '@/components/collection-actions';
+import {
+  CollectionCardGallery,
+  type CollectionGalleryFilters,
+  matchesCollectionCard,
+  normalizeCollectionGalleryFilters,
+} from '@/components/collection-card-gallery';
 import { CollectionFolderGrid, CollectionInventorySummary } from '@/components/collection-folder-grid';
+import { CollectionValueChange, CollectionValueFigures, CollectionValueRange } from '@/components/collection-value-change';
 import { EmptyState } from '@/components/empty-state';
 import { Screen } from '@/components/screen';
 import { SearchField } from '@/components/search-field';
 import { colors, contentMaxWidth, getUsablePageWidth, spacing } from '@/constants/theme';
 import { useHydratedWidth } from '@/hooks/use-hydrated-width';
 import {
+  createCollectionFolder,
   getCollection,
+  getCollectionValueMovements,
+  moveCollectionEntries,
+  renameCollectionFolder,
   resolveImageURL,
   saveCollectionFolderOrder,
+  setCollectionEntryCondition,
   setCollectionFolderCover,
   updateCollectionEntry,
   type CollectionEntry,
   type CollectionFolder,
+  type OwnedMarketPeriod,
 } from '@/lib/api';
 import { getCatalogItemWidth } from '@/lib/catalog-layout';
+import { collectionKey, refreshCollection } from '@/lib/collection-cache';
 import { summarizeCollection } from '@/lib/collection-totals';
 
-const collectionKey = ['collection'] as const;
+const galleryStorageKey = 'binderledger.collection.gallery-filters.v1';
+type CollectionView = 'folders' | 'all' | number;
 
 export default function CollectionScreen() {
   const queryClient = useQueryClient();
@@ -41,26 +60,59 @@ export default function CollectionScreen() {
   const columns = contentWidth >= 760 ? 2 : 1;
   const tileWidth = getCatalogItemWidth(contentWidth, columns, spacing.md);
   const [query, setQuery] = useState('');
-  const [view, setView] = useState<'folders' | 'all' | number>('folders');
+  const { folder: folderParam } = useLocalSearchParams<{ folder?: string }>();
+  const folderID = Number(folderParam);
+  const view: CollectionView = folderParam === 'all' ? 'all'
+    : Number.isSafeInteger(folderID) && folderID > 0 ? folderID : 'folders';
+  const [galleryFilters, setGalleryFilters] = useState<Record<string, CollectionGalleryFilters>>({});
+  const [filtersRestored, setFiltersRestored] = useState(false);
+  const galleryOffsets = useRef<Record<string, number>>({});
+  const [folderNameEdit, setFolderNameEdit] = useState<CollectionFolder | 'new' | null>(null);
   const [pickerError, setPickerError] = useState('');
   const [orderDraft, setOrderDraft] = useState<CollectionFolder[] | null>(null);
+  const [valuePeriod, setValuePeriod] = useState<OwnedMarketPeriod>('1m');
   const scrollRef = useRef<ScrollView>(null);
   const scrollOffset = useRef(0);
+  const resumeFolderOffset = useRef(0);
+
+  useEffect(() => {
+    let active = true;
+    void AsyncStorage.getItem(galleryStorageKey).then((saved) => {
+      const restored = saved ? JSON.parse(saved) : null;
+      if (active && restored && typeof restored === 'object' && !Array.isArray(restored)) {
+        setGalleryFilters((current) => ({ ...restored, ...current }));
+      }
+    }).catch(() => undefined).finally(() => {
+      if (active) setFiltersRestored(true);
+    });
+    return () => { active = false; };
+  }, []);
+
+  useEffect(() => {
+    if (filtersRestored) {
+      void AsyncStorage.setItem(galleryStorageKey, JSON.stringify(galleryFilters)).catch(() => undefined);
+    }
+  }, [filtersRestored, galleryFilters]);
 
   const collection = useQuery({
     queryKey: collectionKey,
     queryFn: ({ signal }) => getCollection(signal),
   });
+  const valueMovements = useQuery({
+    queryKey: [...collectionKey, 'value-movements', valuePeriod],
+    queryFn: ({ signal }) => getCollectionValueMovements(valuePeriod, signal),
+    enabled: collection.isSuccess && (collection.data.entries.length > 0 || collection.data.folders.length > 0),
+  });
   const cover = useMutation({
     mutationFn: ({ id, source }: { id: number; source: ImagePickerAsset | number | null }) =>
       setCollectionFolderCover(id, source),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: collectionKey }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: collectionKey, exact: true }),
   });
 
   const order = useMutation({
     mutationFn: saveCollectionFolderOrder,
     onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: collectionKey });
+      await queryClient.invalidateQueries({ queryKey: collectionKey, exact: true });
       setOrderDraft(null);
     },
   });
@@ -79,14 +131,40 @@ export default function CollectionScreen() {
 
   const folder = folders.find((item) => item.id === view);
   const owned = folder ? (entriesByFolder.get(folder.name) ?? []) : entries;
+  const valueReport = valueMovements.data;
+  const scopedValue = folder ? valueReport?.folders[folder.id] : valueReport?.all;
+  const valueState = valueMovements.isPending ? 'loading' : valueMovements.isError ? 'error' : 'ready';
+  const valueRange = {
+    period: valuePeriod,
+    onChange: setValuePeriod,
+    asOf: valueReport?.asOf,
+    loading: valueMovements.isPending,
+    error: valueMovements.isError,
+  };
   const search = query.trim().toLocaleLowerCase();
   const visibleFolders = (orderDraft ?? folders).filter((item) =>
     item.name.toLocaleLowerCase().includes(search) ||
     entriesByFolder.get(item.name)?.some((entry) => matchesCollectionCard(entry, search)),
   );
 
-  function openView(selection: typeof view) {
-    setView(selection);
+  function openView(selection: CollectionView) {
+    if (selection !== 'folders' && view === 'folders') {
+      resumeFolderOffset.current = scrollOffset.current;
+      const target = folders.find(({ id }) => id === selection);
+      const carrySearch = search && (selection === 'all'
+        || (target && entriesByFolder.get(target.name)?.some((entry) => matchesCollectionCard(entry, search))));
+      if (carrySearch) {
+        const pendingFilters = normalizeCollectionGalleryFilters(galleryFilters[selection]);
+        if (pendingFilters.query !== query.trim()) {
+          galleryOffsets.current[selection] = 0;
+          setGalleryFilters((current) => ({
+            ...current,
+            [selection]: { ...pendingFilters, query: query.trim() },
+          }));
+        }
+      }
+    }
+    router.setParams({ folder: selection === 'folders' ? undefined : String(selection) });
     setPickerError('');
     cover.reset();
   }
@@ -125,72 +203,117 @@ export default function CollectionScreen() {
     <Text accessibilityLiveRegion="polite" style={styles.meta}>Saving cover…</Text>
   ) : coverError ? <Text accessibilityLiveRegion="polite" style={styles.error}>{coverError}</Text> : null;
 
-  if (view === 'all' || folder) {
+  const reloadCollection = () => refreshCollection(queryClient);
+  const folderNameDialog = folderNameEdit ? (
+    <CollectionFolderNameEditor
+      key={folderNameEdit === 'new' ? 'new' : folderNameEdit.id}
+      name={folderNameEdit === 'new' ? undefined : folderNameEdit.name}
+      onClose={() => setFolderNameEdit(null)}
+      onSave={async (name) => {
+        if (folderNameEdit === 'new') {
+          const created = await createCollectionFolder(name);
+          await reloadCollection();
+          setQuery('');
+          openView(created.id);
+        } else {
+          await renameCollectionFolder(folderNameEdit.id, name);
+          await reloadCollection();
+        }
+      }}
+    />
+  ) : null;
+
+  if (collection.data && filtersRestored && (view === 'all' || folder)) {
+    const totals = summarizeCollection(owned);
     return (
-      <CollectionCardGallery
-        key={view}
-        title={folder?.name ?? 'All my cards'}
-        entries={owned}
-        folders={folders}
-        contentWidth={contentWidth}
-        compact={windowWidth < 720}
-        onBack={() => openView('folders')}
-        onSave={async (id, edit) => {
-          await updateCollectionEntry(id, edit);
-          await queryClient.invalidateQueries({ queryKey: collectionKey, exact: true });
-        }}
-        coverEditor={folder ? (
-          <>
-            <View style={styles.coverPreview}>
-              <FolderCover folder={folder} entries={owned} />
-            </View>
-            <View style={styles.coverActions}>
-              <Pressable
-                accessibilityRole="button"
-                disabled={cover.isPending}
-                onPress={() => void pickCover(folder.id)}
-                style={[styles.action, cover.isPending && styles.disabled]}>
-                <ImagePlus color={colors.brand} size={16} />
-                <Text style={styles.actionText}>{folder.coverUrl ? 'Change cover' : 'Upload cover'}</Text>
-              </Pressable>
-              {folder.coverUrl || folder.coverEntryId ? (
+      <>
+        <CollectionCardGallery
+          key={view}
+          title={folder?.name ?? 'All my cards'}
+          entries={owned}
+          folders={folders}
+          contentWidth={contentWidth}
+          compact={windowWidth < 720}
+          filters={normalizeCollectionGalleryFilters(galleryFilters[view])}
+          onFiltersChange={(filters) => setGalleryFilters((current) => ({ ...current, [view]: filters }))}
+          getScrollOffset={() => galleryOffsets.current[view] ?? 0}
+          onScrollOffset={(offset) => { galleryOffsets.current[view] = offset; }}
+          onBack={() => openView('folders')}
+          valueChange={(
+            <>
+              <CollectionValueFigures totals={totals} inset />
+              <CollectionValueRange {...valueRange} carriedForwardCopies={scopedValue?.carriedForwardCopies}>
+                <CollectionValueChange detailed period={valuePeriod} copies={totals.copies} movement={scopedValue} state={valueState} />
+              </CollectionValueRange>
+            </>
+          )}
+          onSave={async (id, edit) => {
+            await updateCollectionEntry(id, edit);
+            await reloadCollection();
+          }}
+          onMove={async (ids, targetID) => {
+            await moveCollectionEntries(ids, targetID);
+            await reloadCollection();
+          }}
+          onSetCondition={async (id, condition) => {
+            await setCollectionEntryCondition(id, condition);
+            await reloadCollection();
+          }}
+          onRename={folder ? () => setFolderNameEdit(folder) : undefined}
+          coverEditor={folder ? (
+            <>
+              <View style={styles.coverPreview}>
+                <FolderCover folder={folder} entries={owned} />
+              </View>
+              <View style={styles.coverActions}>
+                <Pressable
+                  accessibilityRole="button"
+                  disabled={cover.isPending}
+                  onPress={() => void pickCover(folder.id)}
+                  style={[styles.action, cover.isPending && styles.disabled]}>
+                  <ImagePlus color={colors.brand} size={16} />
+                  <Text style={styles.actionText}>{folder.coverUrl ? 'Change cover' : 'Upload cover'}</Text>
+                </Pressable>
+                {folder.coverUrl || folder.coverEntryId ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    disabled={cover.isPending}
+                    onPress={() => {
+                      setPickerError('');
+                      cover.mutate({ id: folder.id, source: null });
+                    }}
+                    style={[styles.action, cover.isPending && styles.disabled]}>
+                    <Text style={styles.actionText}>Remove cover</Text>
+                  </Pressable>
+                ) : null}
+              </View>
+              <Text style={styles.meta}>Upload a JPEG or PNG up to 5 MB, or open a card to use its artwork.</Text>
+              {coverFeedback}
+            </>
+          ) : undefined}
+          renderCardAction={folder ? (entry) => (
+            <>
+              {folder.coverEntryId === entry.id ? (
+                <Text style={styles.coverSelected}>Folder cover</Text>
+              ) : entry.imageUrl || entry.artworkUrl ? (
                 <Pressable
                   accessibilityRole="button"
                   disabled={cover.isPending}
                   onPress={() => {
                     setPickerError('');
-                    cover.mutate({ id: folder.id, source: null });
+                    cover.mutate({ id: folder.id, source: entry.id });
                   }}
                   style={[styles.action, cover.isPending && styles.disabled]}>
-                  <Text style={styles.actionText}>Remove cover</Text>
+                  <ImageIcon color={colors.brand} size={16} />
+                  <Text style={styles.actionText}>Use as folder cover</Text>
                 </Pressable>
               ) : null}
-            </View>
-            <Text style={styles.meta}>Upload a JPEG or PNG up to 5 MB, or open a card to use its artwork.</Text>
-            {coverFeedback}
-          </>
-        ) : undefined}
-        renderCardAction={folder ? (entry) => (
-          <>
-            {folder.coverEntryId === entry.id ? (
-              <Text style={styles.coverSelected}>Folder cover</Text>
-            ) : entry.imageUrl || entry.artworkUrl ? (
-              <Pressable
-                accessibilityRole="button"
-                disabled={cover.isPending}
-                onPress={() => {
-                  setPickerError('');
-                  cover.mutate({ id: folder.id, source: entry.id });
-                }}
-                style={[styles.action, cover.isPending && styles.disabled]}>
-                <ImageIcon color={colors.brand} size={16} />
-                <Text style={styles.actionText}>Use as folder cover</Text>
-              </Pressable>
-            ) : null}
-            {coverFeedback}
-          </>
-        ) : undefined}
-      />
+              {coverFeedback}
+            </>
+          ) : undefined}
+        />
+        {folderNameDialog}
+      </>
     );
   }
 
@@ -202,6 +325,12 @@ export default function CollectionScreen() {
         condensed
         scrollRef={scrollRef}
         onScroll={({ nativeEvent }) => { scrollOffset.current = nativeEvent.contentOffset.y; }}
+        onContentSizeChange={(_width, height) => {
+          if (!height || resumeFolderOffset.current <= 0) return;
+          const offset = resumeFolderOffset.current;
+          resumeFolderOffset.current = 0;
+          scrollRef.current?.scrollTo({ animated: false, y: offset });
+        }}
         toolbar={
           <View style={styles.filters}>
             {orderDraft ? (
@@ -223,13 +352,22 @@ export default function CollectionScreen() {
               </>
             ) : (
               <>
-                <View style={styles.search}>
+                <View style={[styles.search, windowWidth < 720 && styles.searchCompact]}>
                   <SearchField
                     onChangeText={setQuery}
                     placeholder="Search folders or cards"
                     value={query}
                   />
                 </View>
+                {collection.isSuccess ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={() => setFolderNameEdit('new')}
+                    style={[styles.action, windowWidth < 720 && styles.compactAction, styles.primaryAction]}>
+                    <FolderPlus color={colors.canvas} size={17} />
+                    <Text style={styles.primaryActionText}>New folder</Text>
+                  </Pressable>
+                ) : null}
                 {folders.length > 1 ? (
                   <Pressable
                     accessibilityRole="button"
@@ -238,7 +376,7 @@ export default function CollectionScreen() {
                       order.reset();
                       setOrderDraft(folders);
                     }}
-                    style={styles.action}>
+                    style={[styles.action, windowWidth < 720 && styles.compactAction]}>
                     <ListOrdered color={colors.brand} size={16} />
                     <Text style={styles.actionText}>Reorder folders</Text>
                   </Pressable>
@@ -247,19 +385,30 @@ export default function CollectionScreen() {
             )}
           </View>
         }>
-        {collection.isPending ? (
+        {collection.isPending || !filtersRestored ? (
           <ActivityIndicator accessibilityLabel="Loading your collection" color={colors.brand} size="large" />
         ) : collection.isError ? (
           <EmptyState message="The collection API could not be reached." title="Collection unavailable" />
         ) : folders.length === 0 && entries.length === 0 ? (
-          <EmptyState message="Folders from your collection import will appear here." title="Your collection is empty" />
+          <EmptyState message="Create a folder to start organizing your cards." title="Your collection is empty" />
         ) : (
           <>
+            {!orderDraft ? <CollectionValueRange {...valueRange} carriedForwardCopies={valueReport?.all.carriedForwardCopies} /> : null}
             <CollectionInventorySummary
               totals={summarizeCollection(entries)}
               folderCount={folders.length}
               onOpen={orderDraft ? undefined : () => openView('all')}
+              movement={orderDraft ? undefined : { period: valuePeriod, movement: valueReport?.all, state: valueState }}
             />
+            {entries.length > 0 && !orderDraft ? (
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => router.navigate({ pathname: '/market', params: { scope: 'owned', view: 'browse' } })}
+                style={[styles.action, styles.moverShortcut]}>
+                <TrendingUp color={colors.brand} size={17} />
+                <Text style={styles.actionText}>My price movers</Text>
+              </Pressable>
+            ) : null}
             {order.error ? (
               <Text accessibilityLiveRegion="polite" style={styles.error}>{order.error.message}</Text>
             ) : null}
@@ -274,6 +423,7 @@ export default function CollectionScreen() {
                     name: item.name,
                     totals: summarizeCollection(cards),
                     cover: <FolderCover folder={item} entries={cards} banner />,
+                    movement: orderDraft ? undefined : { period: valuePeriod, movement: valueReport?.folders[item.id], state: valueState },
                   };
                 })}
                 columns={columns}
@@ -289,6 +439,7 @@ export default function CollectionScreen() {
           </>
         )}
       </Screen>
+      {folderNameDialog}
     </GestureHandlerRootView>
   );
 }
@@ -366,6 +517,7 @@ const styles = StyleSheet.create({
     flexGrow: 1,
     minWidth: 176,
   },
+  searchCompact: { flexBasis: '100%' },
   gestureRoot: {
     flex: 1,
   },
@@ -430,4 +582,8 @@ const styles = StyleSheet.create({
     color: colors.text,
     fontWeight: '700',
   },
+  primaryAction: { backgroundColor: colors.brand, borderColor: colors.brand },
+  primaryActionText: { color: colors.canvas, fontWeight: '800' },
+  compactAction: { paddingHorizontal: 10 },
+  moverShortcut: { alignSelf: 'flex-start', marginBottom: spacing.md },
 });

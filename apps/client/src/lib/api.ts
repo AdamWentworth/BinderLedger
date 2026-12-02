@@ -57,6 +57,13 @@ export type CollectionEntryEdit = {
   printing?: CollectionPrinting;
 };
 
+export type CollectionEntryAddition = CollectionEntryEdit & {
+  cardId: string;
+  setId: string;
+  printing: CollectionPrinting;
+  requestId: string;
+};
+
 export type CatalogSet = {
   id: string;
   name: string;
@@ -167,6 +174,7 @@ export type CatalogListingSort =
   | 'name_desc';
 
 export type MarketPeriod = '1d' | '1w' | '1m' | '1y' | 'all';
+export type OwnedMarketPeriod = Exclude<MarketPeriod, 'all'>;
 
 export type MarketMovementMode = 'amount' | 'percent';
 
@@ -177,6 +185,7 @@ export type MarketEdition = '' | 'First Edition' | 'Unlimited';
 export const marketConditions = ['Near Mint', 'Lightly Played', 'Moderately Played', 'Heavily Played', 'Damaged'] as const;
 
 export type MarketCondition = (typeof marketConditions)[number];
+export type MarketMovementCondition = MarketCondition | 'all';
 
 export type MarketSignal = 'regular' | 'volatile' | 'limited';
 
@@ -203,6 +212,41 @@ export type MarketMover = {
   signal: MarketSignal;
 };
 
+export type OwnedMarketMover = Omit<MarketMover, 'condition'> & {
+  entryId: number;
+  quantity: number;
+  condition: string;
+};
+
+export type OwnedMarketMovements = {
+  period: MarketPeriod;
+  asOf: string | null;
+  ownedCopies: number;
+  comparedCopies: number;
+  carriedForwardCopies: number;
+  movers: OwnedMarketMover[];
+  holdings?: OwnedMarketHolding[];
+};
+
+export type OwnedMarketHolding = OwnedMarketMover & { hasComparison: boolean; carriedForward: boolean };
+
+export type CollectionValueMovement = {
+  ownedCopies: number;
+  comparedCopies: number;
+  carriedForwardCopies: number;
+  startValue: number | null;
+  endValue: number | null;
+  changeAmount: number | null;
+  changePercent: number | null;
+};
+
+export type CollectionValueMovements = {
+  period: OwnedMarketPeriod;
+  asOf: string | null;
+  all: CollectionValueMovement;
+  folders: Partial<Record<number, CollectionValueMovement>>;
+};
+
 export type MarketSetMovement = {
   setId: string;
   setName: string;
@@ -214,11 +258,13 @@ export type MarketSetMovement = {
   changeAmount: number;
   changePercent: number;
   variantCount: number;
+  expectedPrintingCount?: number;
+  carriedForwardCopies?: number;
 };
 
 export type MarketOverview = {
   period: MarketPeriod;
-  condition: MarketCondition;
+  condition: MarketMovementCondition;
   rank: MarketMovementMode;
   summary: {
     asOf: string;
@@ -236,7 +282,7 @@ export type MarketOverview = {
 
 export type MarketMovementPage = {
   period: MarketPeriod;
-  condition: MarketCondition;
+  condition: MarketMovementCondition;
   rank: MarketMovementMode;
   direction: MarketMovementDirection;
   movements: MarketMover[];
@@ -259,7 +305,7 @@ export type VariantHistory = {
   setName: string;
   imageUrl: string | null;
   printing: string;
-  condition: MarketCondition;
+  condition: string;
   period: MarketPeriod;
   startPrice: number | null;
   endPrice: number | null;
@@ -482,6 +528,13 @@ export async function getCollection(signal?: AbortSignal): Promise<CollectionOve
   return response.json() as Promise<CollectionOverview>;
 }
 
+export async function getCollectionValueMovements(period: OwnedMarketPeriod, signal?: AbortSignal): Promise<CollectionValueMovements> {
+  const parameters = new URLSearchParams({ period });
+  const response = await fetch(`${apiURL}/api/collection/value-movements?${parameters}`, { signal });
+  if (!response.ok) throw new Error(`Collection value movements returned ${response.status}`);
+  return response.json() as Promise<CollectionValueMovements>;
+}
+
 export async function getCollectionEntryPrintings(id: number, signal?: AbortSignal): Promise<CollectionPrinting[]> {
   const response = await fetch(`${apiURL}/api/collection/entries/${id}/printings`, { signal });
   if (!response.ok) throw new Error('Catalog printings could not be loaded.');
@@ -495,27 +548,45 @@ export async function getCollectionEntryPricing(id: number, signal?: AbortSignal
 }
 
 export async function updateCollectionEntry(id: number, edit: CollectionEntryEdit): Promise<void> {
-  const response = await fetch(`${apiURL}/api/collection/entries/${id}`, {
-    method: 'PATCH',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(edit),
-  });
-  if (!response.ok) {
-    const body = (await response.json().catch(() => null)) as { error?: string } | null;
-    throw new Error(body?.error ?? 'The card details could not be saved.');
-  }
+  await changeCollection(`/entries/${id}`, 'PATCH', edit, 'The card details could not be saved.');
+}
+
+export async function addCollectionEntry(addition: CollectionEntryAddition): Promise<void> {
+  await changeCollection('/entries', 'POST', addition, 'The card could not be added to the collection.');
+}
+
+export async function setCollectionEntryCondition(id: number, condition: MarketCondition): Promise<void> {
+  await changeCollection(`/entries/${id}/condition`, 'PATCH', { condition }, 'The condition could not be saved.');
+}
+
+export async function moveCollectionEntries(entryIds: number[], folderId: number): Promise<void> {
+  await changeCollection('/entries/move', 'POST', { entryIds, folderId }, 'The cards could not be moved.');
+}
+
+export async function createCollectionFolder(name: string): Promise<CollectionFolder> {
+  const response = await changeCollection('/folders', 'POST', { name }, 'The folder could not be created.');
+  return response.json() as Promise<CollectionFolder>;
+}
+
+export async function renameCollectionFolder(id: number, name: string): Promise<void> {
+  await changeCollection(`/folders/${id}`, 'PATCH', { name }, 'The folder could not be renamed.');
 }
 
 export async function saveCollectionFolderOrder(folderIds: number[]): Promise<void> {
-  const response = await fetch(`${apiURL}/api/collection/folders/order`, {
-    method: 'POST',
+  await changeCollection('/folders/order', 'POST', { folderIds }, 'The folder order could not be saved.');
+}
+
+async function changeCollection(path: string, method: 'POST' | 'PATCH', data: object, message: string): Promise<Response> {
+  const response = await fetch(`${apiURL}/api/collection${path}`, {
+    method,
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ folderIds }),
+    body: JSON.stringify(data),
   });
   if (!response.ok) {
     const body = (await response.json().catch(() => null)) as { error?: string } | null;
-    throw new Error(body?.error ?? 'The folder order could not be saved.');
+    throw new Error(body?.error ?? message);
   }
+  return response;
 }
 
 export async function setCollectionFolderCover(
@@ -670,7 +741,7 @@ export async function getSetPricing({
 
 type MarketOverviewRequest = {
   period: MarketPeriod;
-  condition: MarketCondition;
+  condition: MarketMovementCondition;
   edition?: MarketEdition;
   rank?: MarketMovementMode;
   limit?: number;
@@ -705,7 +776,7 @@ export async function getMarketOverview({
 
 type MarketMovementsRequest = {
   period: MarketPeriod;
-  condition: MarketCondition;
+  condition: MarketMovementCondition;
   rank?: MarketMovementMode;
   direction?: MarketMovementDirection;
   edition?: string;
@@ -745,6 +816,21 @@ export async function getMarketMovements({
     throw new Error(`Market movements returned ${response.status}`);
   }
   return response.json() as Promise<MarketMovementPage>;
+}
+
+export async function getOwnedMarketMovements(period: MarketPeriod, signal?: AbortSignal, includeHoldings = false): Promise<OwnedMarketMovements> {
+  const parameters = new URLSearchParams({ period });
+  if (includeHoldings) parameters.set('include', 'holdings');
+  const response = await fetch(`${apiURL}/api/market/owned-movements?${parameters}`, { signal });
+  if (!response.ok) throw new Error(`Collection movements returned ${response.status}`);
+  return response.json() as Promise<OwnedMarketMovements>;
+}
+
+export async function getOwnedGradedHistory(entryId: number, period: MarketPeriod, signal?: AbortSignal): Promise<VariantHistory> {
+  const parameters = new URLSearchParams({ period });
+  const response = await fetch(`${apiURL}/api/market/owned-entries/${entryId}/graded-history?${parameters}`, { signal });
+  if (!response.ok) throw new Error(`Owned graded history returned ${response.status}`);
+  return response.json() as Promise<VariantHistory>;
 }
 
 export async function getVariantHistory(

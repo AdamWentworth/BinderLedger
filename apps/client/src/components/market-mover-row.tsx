@@ -10,11 +10,14 @@ import {
   formatSignedCurrency,
   type MarketMovementMode,
   type MarketMover,
+  type OwnedMarketMover,
   resolveImageURL,
 } from '@/lib/api';
+import { formatMarketDate, marketQuoteFreshness } from '@/lib/market-freshness';
 
 type MarketMoverRowProps = {
-  mover: MarketMover;
+  comparedThrough?: string | null;
+  mover: MarketMover | OwnedMarketMover;
   movementMode: MarketMovementMode;
   onPress: () => void;
   rank?: number;
@@ -22,16 +25,21 @@ type MarketMoverRowProps = {
 };
 
 export function MarketMoverRow({
+  comparedThrough,
   mover,
   movementMode,
   onPress,
   rank,
   selected,
 }: MarketMoverRowProps) {
+  const owned = 'entryId' in mover;
+  const condition = owned ? `${mover.condition} · ${mover.quantity.toLocaleString()} owned` : mover.condition;
+  const quoteFreshness = marketQuoteFreshness(mover.endDate, comparedThrough);
+  const baselineDate = owned ? formatMarketDate(mover.startDate) : null;
   return (
     <Pressable
       accessibilityHint="Shows this card in the price history chart"
-      accessibilityLabel={`${mover.cardName}, ${mover.setName}, ${mover.printing}. ${formatCurrency(mover.endPrice)} current price. Change ${formatSignedCurrency(mover.changeAmount)}, ${formatPercent(mover.changePercent)}`}
+      accessibilityLabel={`${mover.cardName}, ${mover.setName}, ${mover.printing}. ${condition}. ${formatCurrency(mover.endPrice)}. ${quoteFreshness ? `${quoteFreshness}. ` : ''}Change ${formatSignedCurrency(mover.changeAmount)}, ${formatPercent(mover.changePercent)}`}
       accessibilityRole="button"
       accessibilityState={{ selected }}
       onPress={onPress}
@@ -70,9 +78,12 @@ export function MarketMoverRow({
         <Text numberOfLines={1} style={styles.meta}>
           {mover.setName} / {mover.printing}
         </Text>
+        <Text style={styles.meta}>{condition}</Text>
         <Text style={styles.pricePath}>
           {formatCurrency(mover.startPrice)} to {formatCurrency(mover.endPrice)}
         </Text>
+        {quoteFreshness ? <Text style={styles.meta}>{quoteFreshness}</Text> : null}
+        {baselineDate ? <Text style={styles.meta}>Baseline from {baselineDate}</Text> : null}
       </View>
       <MarketMovementValue
         amount={mover.changeAmount}

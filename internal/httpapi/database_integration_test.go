@@ -56,4 +56,6 @@ func TestDatabaseBackedReadRoutes(t *testing.T) {
 		})
 	}
 	t.Run("collection entry edits", func(t *testing.T) { exerciseCollectionEditing(t, pool, handler) })
+	t.Run("owned market movements", func(t *testing.T) { exerciseOwnedMarketMovements(t, pool, handler) })
+	t.Run("all-condition market movements", func(t *testing.T) { exerciseAllConditionMovements(t, pool, handler) })
 }

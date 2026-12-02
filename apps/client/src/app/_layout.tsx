@@ -97,6 +97,14 @@ export default function RootLayout() {
             />
             <Tabs.Screen
               name="market"
+              listeners={({ navigation, route }) => ({
+                tabPress: (event) => {
+                  const params = route.params as { view?: string; scope?: string } | undefined;
+                  if (params?.view === 'highlights' || (!params?.view && params?.scope !== 'owned')) return;
+                  event.preventDefault();
+                  navigation.navigate('market', { ...route.params, view: 'highlights' });
+                },
+              })}
               options={{
                 title: 'Market',
                 tabBarIcon: ({ color, size }) => <TrendingUp color={color} size={size} />,

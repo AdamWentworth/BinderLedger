@@ -8,12 +8,13 @@ export type MarketCategory = 'highlights' | 'browse' | 'sets';
 type MarketCategoryControlProps = {
   category: MarketCategory;
   compact?: boolean;
+  owned?: boolean;
   onChange: (category: MarketCategory) => void;
 };
 
 const categories = [
   {
-    description: 'Pulse and standout movement',
+    description: 'Daily movers and market summary',
     Icon: LineChart,
     key: 'highlights' as const,
     label: 'Overview',
@@ -35,17 +36,21 @@ const categories = [
 export function MarketCategoryControl({
   category,
   compact = false,
+  owned = false,
   onChange,
 }: MarketCategoryControlProps) {
   return (
     <View accessibilityLabel="Market category" accessibilityRole="tablist" style={styles.tabs}>
       {categories.map(({ description, Icon, key, label }) => {
         const selected = category === key;
+        const detail = owned ? {
+          highlights: 'Daily movers and trends for your cards', sets: 'Set and edition movements for your cards', browse: 'Search price moves for your cards',
+        }[key] : description;
         return (
           <Pressable
-            accessibilityLabel={`${label}. ${description}`}
+            accessibilityLabel={`${label}. ${detail}`}
             accessibilityRole="tab"
-            accessibilityState={{ selected }}
+            aria-selected={selected}
             key={key}
             onPress={() => onChange(key)}
             style={({ pressed }) => [
@@ -63,7 +68,7 @@ export function MarketCategoryControl({
               </Text>
               {!compact ? (
                 <Text numberOfLines={1} style={styles.description}>
-                  {description}
+                  {detail}
                 </Text>
               ) : null}
             </View>

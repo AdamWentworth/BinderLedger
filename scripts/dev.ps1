@@ -164,7 +164,20 @@ switch ($Action) {
         $python = (Get-Command python.exe).Source
         Stop-Gateway
         Stop-LocalListener 4003 @($apiExecutable)
-        [System.IO.File]::Move($nextApi, $apiExecutable, $true)
+        # Windows can retain an executable handle briefly after the process exits.
+        for ($attempt = 1; ; $attempt++) {
+            try {
+                [System.IO.File]::Move($nextApi, $apiExecutable, $true)
+                break
+            } catch {
+                $cause = $_.Exception.GetBaseException()
+                if ($attempt -ge 20 -or ($cause -isnot [System.IO.IOException] -and
+                        $cause -isnot [System.UnauthorizedAccessException])) {
+                    throw
+                }
+                Start-Sleep -Milliseconds 250
+            }
+        }
         $apiOptions = @{
             FilePath = $apiExecutable
             WorkingDirectory = $state

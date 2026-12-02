@@ -4,37 +4,44 @@ import { type KeyboardEvent, type ReactNode, type RefObject, useCallback, useEff
 import { type LayoutRectangle, Platform, Pressable, type ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 
+import { CollectionValueChange, type CollectionValueChangeProps, CollectionValueFigures } from '@/components/collection-value-change';
 import { colors, spacing } from '@/constants/theme';
 import type { CollectionTotals } from '@/lib/collection-totals';
-import { formatCurrency, formatPercent } from '@/lib/formatters';
 
 type InventoryTile = {
   name: string;
   cover: ReactNode;
   totals: CollectionTotals;
   caption?: string;
+  movement?: Omit<CollectionValueChangeProps, 'copies' | 'detailed'>;
 };
 
 type FolderTile = InventoryTile & { id: number };
 
-export function CollectionInventorySummary({ totals, folderCount, onOpen }: {
+export function CollectionInventorySummary({ totals, folderCount, onOpen, movement }: {
   totals: CollectionTotals;
   folderCount: number;
   onOpen?: () => void;
+  movement?: InventoryTile['movement'];
 }) {
+  const metricsID = 'collection-total-financials';
+  const description = Platform.OS === 'web' ? { 'aria-describedby': metricsID } : {};
   return (
     <Pressable
       accessibilityLabel="All my cards"
       accessibilityRole="button"
+      {...description}
       disabled={!onOpen}
       onPress={onOpen}
       style={({ pressed }) => [styles.tile, styles.inventorySummary, pressed && styles.pressed]}>
       <TileContent
+        metricsID={metricsID}
         summary
         item={{
           name: 'All my cards',
-          caption: `${folderCount} ${folderCount === 1 ? 'folder' : 'folders'} · ${totals.priced} priced`,
+          caption: `${folderCount} ${folderCount === 1 ? 'folder' : 'folders'}`,
           totals,
+          movement,
           cover: (
             <Image
               accessible={false}
@@ -264,6 +271,8 @@ function DraggableFolder({
   const dragCursor = Platform.OS === 'web' && enabled
     ? { dataSet: { folderDrag: lifted ? 'active' : 'ready', folderReordering: editing } }
     : {};
+  const metricsID = `collection-folder-${id}-financials`;
+  const description = Platform.OS === 'web' && !editing ? { 'aria-describedby': metricsID } : {};
 
   return (
     <GestureDetector gesture={gesture} touchAction="pan-y">
@@ -274,6 +283,7 @@ function DraggableFolder({
         style={{ width: width || '100%' }}>
         <Pressable
           {...keyControls}
+          {...description}
           accessibilityLabel={`${folder.name}, ${folder.totals.copies.toLocaleString()} ${folder.totals.copies === 1 ? 'card' : 'cards'}`}
           accessibilityRole="button"
           accessibilityHint={editing ? 'Drag or use the arrow keys to move this folder.' : undefined}
@@ -297,19 +307,20 @@ function DraggableFolder({
             target && styles.dropTarget,
             lifted && styles.lifted,
           ]}>
-          <TileContent item={folder} handle={enabled} />
+          <TileContent item={folder} handle={enabled} metricsID={metricsID} />
         </Pressable>
       </View>
     </GestureDetector>
   );
 }
 
-function TileContent({ item, handle = false, summary = false }: {
+function TileContent({ item, handle = false, summary = false, metricsID }: {
   item: InventoryTile;
   handle?: boolean;
   summary?: boolean;
+  metricsID?: string;
 }) {
-  const { name, cover, totals, caption } = item;
+  const { name, cover, totals, caption, movement } = item;
   return (
     <>
       <View style={[styles.banner, summary && styles.summaryBanner]}>
@@ -329,36 +340,11 @@ function TileContent({ item, handle = false, summary = false }: {
           <Text style={styles.countLabel}>{totals.copies === 1 ? 'Card' : 'Cards'}</Text>
         </View>
       </View>
-      <View style={styles.figures}>
-        <InventoryFigure label="Paid" value={totals.paid === null ? '—' : formatCurrency(totals.paid)} />
-        <InventoryFigure label="Market" value={totals.value === null ? '—' : formatCurrency(totals.value)} />
-        <InventoryFigure
-          label="Return"
-          value={totals.returnPercent === null ? '—' : formatPercent(totals.returnPercent)}
-          color={totals.returnPercent === null ? colors.textMuted
-            : totals.returnPercent >= 0 ? colors.positive : colors.negative}
-        />
+      <View nativeID={metricsID}>
+        <CollectionValueFigures totals={totals} />
+        {movement ? <CollectionValueChange {...movement} copies={totals.copies} /> : null}
       </View>
     </>
-  );
-}
-
-function InventoryFigure({ label, value, color = colors.text }: {
-  label: string;
-  value: string;
-  color?: string;
-}) {
-  return (
-    <View style={styles.figure}>
-      <Text style={styles.figureLabel}>{label}</Text>
-      <Text
-        adjustsFontSizeToFit
-        minimumFontScale={0.72}
-        numberOfLines={1}
-        style={[styles.figureValue, { color }]}>
-        {value}
-      </Text>
-    </View>
   );
 }
 
@@ -487,33 +473,5 @@ const styles = StyleSheet.create({
     right: spacing.sm,
     top: spacing.sm,
     width: 27,
-  },
-  figures: {
-    backgroundColor: colors.surface,
-    borderTopColor: colors.border,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    flexDirection: 'row',
-    gap: spacing.sm,
-    minHeight: 57,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-  },
-  figure: {
-    flex: 1,
-    gap: 2,
-    minWidth: 0,
-  },
-  figureLabel: {
-    color: colors.textMuted,
-    fontSize: 10,
-    fontWeight: '800',
-    letterSpacing: 0.5,
-    textTransform: 'uppercase',
-  },
-  figureValue: {
-    fontSize: 16,
-    fontVariant: ['tabular-nums'],
-    fontWeight: '800',
-    lineHeight: 20,
   },
 });

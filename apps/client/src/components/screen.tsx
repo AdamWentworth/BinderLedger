@@ -22,6 +22,7 @@ type ScreenProps = PropsWithChildren<{
   scrollResetKey?: string | number;
   scrollRef?: RefObject<ScrollView | null>;
   onScroll?: ScrollViewProps['onScroll'];
+  onContentSizeChange?: ScrollViewProps['onContentSizeChange'];
 }>;
 
 export function Screen({
@@ -32,6 +33,7 @@ export function Screen({
   scrollResetKey,
   scrollRef: providedScrollRef,
   onScroll,
+  onContentSizeChange,
   children,
 }: ScreenProps) {
   const width = useHydratedWidth();
@@ -53,6 +55,7 @@ export function Screen({
           compact ? styles.scrollContentCompact : styles.scrollContentWide,
         ]}
         keyboardShouldPersistTaps="handled"
+        onContentSizeChange={onContentSizeChange}
         onScroll={onScroll}
         scrollEventThrottle={onScroll ? 16 : undefined}>
         <View style={styles.content}>

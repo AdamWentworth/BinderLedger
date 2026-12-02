@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 
-import type { CollectionEntry } from '../src/lib/api';
+import type { CollectionEntry, CollectionValueMovement } from '../src/lib/api';
 
 test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
 
@@ -20,6 +20,71 @@ const common: Omit<CollectionEntry, 'id' | 'cardId' | 'cardName' | 'folder' | 'q
   purchasedOn: null,
   priceDate: null,
 };
+
+test('shows market value change for every folder and keeps the selected period when opening cards', async ({ page }) => {
+  await page.route('**/api/collection', (route) => route.fulfill({ json: {
+    folders: [
+      { id: 1, name: 'Binder', coverUrl: null, coverEntryId: null },
+      { id: 2, name: 'Trades', coverUrl: null, coverEntryId: null },
+    ],
+    entries: [
+      { ...common, id: 1, cardId: 'pikachu', cardName: 'Pikachu', folder: 'Binder', quantity: 2, unitPrice: 50, purchaseAmount: '32.00' },
+      { ...common, id: 2, cardId: 'charizard', cardName: 'Charizard', folder: 'Trades', quantity: 1, unitPrice: null, purchaseAmount: '20.00' },
+    ],
+  } }));
+  const periods: Record<string, number> = { '1d': -5, '1w': 5, '1m': 10, '1y': 20 };
+  await page.route('**/api/collection/value-movements?*', (route) => {
+    const period = new URL(route.request().url()).searchParams.get('period')!;
+    const changeAmount = periods[period];
+    const binder: CollectionValueMovement = {
+      ownedCopies: 2, comparedCopies: 2, carriedForwardCopies: period === '1d' ? 1 : 0,
+      startValue: 100, endValue: 100 + changeAmount,
+      changeAmount, changePercent: changeAmount,
+    };
+    const trades: CollectionValueMovement = {
+      ownedCopies: 1, comparedCopies: 0, carriedForwardCopies: 0, startValue: null, endValue: null, changeAmount: null, changePercent: null,
+    };
+    return route.fulfill({ json: { period, asOf: '2026-12-02', all: { ...binder, ownedCopies: 3 }, folders: { 1: binder, 2: trades } } });
+  });
+  await page.goto('/collection');
+  const all = page.getByRole('button', { name: 'All my cards', exact: true });
+  const binder = page.getByRole('button', { name: 'Binder, 2 cards', exact: true });
+  const trades = page.getByRole('button', { name: 'Trades, 1 card', exact: true });
+  await expect(all).toHaveAccessibleDescription(/Market value.*Amount paid.*Return vs\. paid.*30-day price change/);
+  await expect(all.getByText('$100.00', { exact: true })).toBeVisible();
+  await expect(all.getByText('$84.00', { exact: true })).toBeVisible();
+  await expect(all.getByText('+56.25%', { exact: true })).toBeVisible();
+  await expect(all.getByText('+$10.00', { exact: true })).toBeVisible();
+  await expect(all.getByText('+10.00%', { exact: true })).toBeVisible();
+  await expect(all).toContainText('2 of 3 priced');
+  await expect(all).toContainText('3 of 3 with cost');
+  await expect(all).toContainText('2 of 3 with price & cost');
+  await expect(all).toContainText('2 of 3 compared');
+  await expect(binder).toContainText('2 of 2 compared');
+  await expect(trades).toContainText('0 of 1 compared');
+  await page.getByRole('tab', { name: '1D', exact: true }).tap();
+  await expect(binder).toContainText('1-day price change');
+  await expect(binder.getByText('-$5.00', { exact: true })).toBeVisible();
+  await expect(binder.getByText('-5.00%', { exact: true })).toBeVisible();
+  await expect(page.getByText('Previous prices kept for 1 copy')).toBeVisible();
+  await page.getByRole('tab', { name: '1W', exact: true }).tap();
+  await expect(binder).toContainText('7-day price change');
+  await expect(binder.getByText('+$5.00', { exact: true })).toBeVisible();
+  await binder.tap();
+  await expect(page.getByRole('tab', { name: '1W', exact: true, selected: true })).toBeVisible();
+  await expect(page.getByText('Market value', { exact: true })).toBeVisible();
+  await expect(page.getByText('2 of 2 with price & cost', { exact: true })).toBeVisible();
+  await expect(page.getByText('$100.00 → $105.00 for compared copies')).toBeVisible();
+  await page.getByRole('textbox', { name: 'Search cards' }).fill('no match');
+  await expect(page.getByText('2 of 2 compared')).toBeVisible();
+  await page.getByRole('tab', { name: '1Y', exact: true }).tap();
+  await expect(page.getByText('1-year price change')).toBeVisible();
+  await expect(page.getByText('+$20.00', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'All folders' }).tap();
+  await all.tap();
+  await expect(page.getByRole('tab', { name: '1Y', exact: true, selected: true })).toBeVisible();
+  await expect(page.getByText('2 of 3 compared')).toBeVisible();
+});
 
 test('opens a shared gallery and scopes its controls to the selected folder', async ({ page }) => {
   const overview = {
@@ -133,4 +198,120 @@ test('opens a shared gallery and scopes its controls to the selected folder', as
   await page.getByRole('button', { name: 'Trades, 5 cards' }).tap();
   await expect(cards).toHaveCount(2);
   await expect(cards.last()).toHaveAttribute('aria-label', /^Pikachu, .*4 owned, \$3\.50 per card$/);
+});
+
+test('remembers the gallery and organizes owned cards with focused actions', async ({ page }) => {
+  const folders = [
+    { id: 1, name: 'Binder', coverUrl: null, coverEntryId: null },
+    { id: 2, name: 'Trades', coverUrl: null, coverEntryId: null },
+  ];
+  const entries: CollectionEntry[] = [
+    { ...common, id: 1, cardId: 'pikachu', cardName: 'Pikachu', folder: 'Binder', quantity: 2, unitPrice: 5, purchaseAmount: '2.00' },
+    { ...common, id: 2, cardId: 'charizard', cardName: 'Charizard', folder: 'Trades', quantity: 1, unitPrice: 150 },
+    { ...common, id: 3, cardId: 'blastoise', cardName: 'Blastoise', folder: 'Binder', quantity: 1, unitPrice: 40 },
+  ];
+  const moves: { entryIds: number[]; folderId: number }[] = [];
+  let failBulkOnce = true;
+  let delayValueReport = false;
+  const delayedReport = Promise.withResolvers<void>();
+  await page.route('**/api/collection', (route) => route.fulfill({ json: { folders, entries } }));
+  await page.route('**/api/collection/value-movements?*', async (route) => {
+    if (delayValueReport) await delayedReport.promise;
+    const all: CollectionValueMovement = {
+      ownedCopies: 4, comparedCopies: 0, carriedForwardCopies: 0, startValue: null, endValue: null, changeAmount: null, changePercent: null,
+    };
+    return route.fulfill({ json: { period: '1m', asOf: null, all, folders: {} } });
+  });
+  await page.route('**/api/collection/entries/*/pricing', (route) => route.fulfill({ json: null }));
+  await page.route('**/api/collection/folders', (route) => {
+    const folder = { ...route.request().postDataJSON(), id: 3, coverUrl: null, coverEntryId: null };
+    folders.push(folder);
+    return route.fulfill({ status: 201, json: folder });
+  });
+  await page.route('**/api/collection/folders/3', (route) => {
+    folders[2].name = route.request().postDataJSON().name;
+    return route.fulfill({ status: 204 });
+  });
+  await page.route('**/api/collection/entries/1/condition', (route) => {
+    entries[0].condition = route.request().postDataJSON().condition;
+    return route.fulfill({ status: 204 });
+  });
+  await page.route('**/api/collection/entries/move', (route) => {
+    const move = route.request().postDataJSON();
+    if (move.entryIds.length > 1 && failBulkOnce) {
+      failBulkOnce = false;
+      return route.fulfill({ status: 409, json: { error: 'A selected card is unavailable.' } });
+    }
+    moves.push(move);
+    for (const entry of entries) {
+      if (move.entryIds.includes(entry.id)) entry.folder = folders.find((folder) => folder.id === move.folderId)!.name;
+    }
+    return route.fulfill({ status: 204 });
+  });
+
+  await page.goto('/collection');
+  await expect(page.getByText('2 of 4 with price & cost', { exact: true })).toBeVisible();
+  await expect(page.getByText('2 of 3 with price & cost', { exact: true })).toBeVisible();
+  const all = page.getByRole('button', { name: 'All my cards', exact: true });
+  const search = page.getByRole('textbox', { name: 'Search cards', exact: true });
+  const sort = page.getByRole('button', { name: 'Sort cards', exact: true });
+  const back = page.getByRole('button', { name: 'All folders', exact: true });
+  await page.getByRole('textbox', { name: 'Search folders or cards' }).fill('Charizard');
+  await all.tap();
+  await expect(search).toHaveValue('Charizard');
+  await expect(page.getByText('1 card', { exact: true })).toBeVisible();
+  await sort.tap();
+  await page.getByRole('menuitem', { name: 'Card name', exact: true }).tap();
+  await back.tap();
+  await all.tap();
+  await expect(sort).toContainText('Card name');
+  await page.reload();
+  await expect(search).toHaveValue('Charizard');
+  await expect(sort).toContainText('Card name');
+  await search.clear();
+
+  await back.tap();
+  await page.getByRole('button', { name: 'New folder', exact: true }).tap();
+  await page.getByRole('textbox', { name: 'Folder name' }).fill('Vault');
+  await page.getByRole('button', { name: 'Create folder', exact: true }).tap();
+  await expect(page.getByRole('heading', { name: 'Vault', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Rename folder', exact: true }).tap();
+  await page.getByRole('textbox', { name: 'Folder name' }).fill('Top shelf');
+  await page.getByRole('button', { name: 'Save name', exact: true }).tap();
+  await expect(page.getByRole('heading', { name: 'Top shelf', exact: true })).toBeVisible();
+  await back.tap();
+  await page.getByRole('textbox', { name: 'Search folders or cards' }).clear();
+  await all.tap();
+
+  await page.getByRole('button', { name: /^Pikachu, .*2 owned,/ }).tap();
+  await page.getByRole('button', { name: 'Change condition', exact: true }).tap();
+  await page.getByRole('button', { name: 'Moderately Played', exact: true }).tap();
+  await expect(page.getByText('Condition set to Moderately Played.')).toBeVisible();
+  const destination = page.getByRole('button', { name: 'Destination folder', exact: true });
+  const moveButton = page.getByRole('button', { name: 'Move cards', exact: true });
+  await page.getByRole('button', { name: 'Move', exact: true }).tap();
+  await destination.tap();
+  await page.getByRole('menuitem', { name: 'Top shelf', exact: true }).tap();
+  delayValueReport = true;
+  try {
+    await moveButton.tap();
+    await expect(page.getByText('Moved 2 cards to Top shelf.')).toBeVisible();
+  } finally {
+    delayedReport.resolve();
+  }
+
+  await page.getByRole('button', { name: 'Select cards', exact: true }).tap();
+  await page.getByRole('checkbox', { name: /^Blastoise,/ }).tap();
+  await page.getByRole('checkbox', { name: /^Charizard,/ }).tap();
+  await expect(page.getByText('2 selected', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Move selected', exact: true }).tap();
+  await destination.tap();
+  await page.getByRole('menuitem', { name: 'Top shelf', exact: true }).tap();
+  await moveButton.tap();
+  await expect(page.getByText('A selected card is unavailable.')).toBeVisible();
+  await moveButton.tap();
+  await expect(page.getByText('Moved 2 cards to Top shelf.')).toBeVisible();
+  expect(moves).toEqual([{ entryIds: [1], folderId: 3 }, { entryIds: [2, 3], folderId: 3 }]);
+  await back.tap();
+  await expect(page.getByRole('button', { name: 'Top shelf, 4 cards' })).toBeVisible();
 });

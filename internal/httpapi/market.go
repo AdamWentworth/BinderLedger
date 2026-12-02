@@ -3,6 +3,7 @@ package httpapi
 import (
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/AdamWentworth/BinderLedger/internal/market"
@@ -15,21 +16,13 @@ const (
 	maximumMovementLimit = 60
 )
 
-var marketConditions = map[string]struct{}{
-	"Near Mint":         {},
-	"Lightly Played":    {},
-	"Moderately Played": {},
-	"Heavily Played":    {},
-	"Damaged":           {},
-}
-
 func (api *API) marketOverview(w http.ResponseWriter, r *http.Request) {
 	period, ok := market.ParsePeriod(r.URL.Query().Get("period"))
 	if !ok {
 		writeError(w, http.StatusBadRequest, "period must be 1d, 1w, 1m, 1y, or all")
 		return
 	}
-	condition, ok := marketCondition(r.URL.Query().Get("condition"))
+	condition, ok := marketMovementCondition(r.URL.Query().Get("condition"))
 	if !ok {
 		writeError(w, http.StatusBadRequest, "condition is not supported")
 		return
@@ -71,7 +64,7 @@ func (api *API) marketMovements(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "period must be 1d, 1w, 1m, 1y, or all")
 		return
 	}
-	condition, ok := marketCondition(r.URL.Query().Get("condition"))
+	condition, ok := marketMovementCondition(r.URL.Query().Get("condition"))
 	if !ok {
 		writeError(w, http.StatusBadRequest, "condition is not supported")
 		return
@@ -120,6 +113,46 @@ func (api *API) marketMovements(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, page)
 }
 
+func (api *API) marketOwnedMovements(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "private, no-store")
+	period, ok := market.ParsePeriod(r.URL.Query().Get("period"))
+	includeHoldings := r.URL.Query().Get("include") == "holdings"
+	if !ok || (period.Days == 0 && !includeHoldings) {
+		writeError(w, http.StatusBadRequest, "period must be 1d, 1w, 1m, 1y, or all when including holdings")
+		return
+	}
+	movements, err := api.collection.Movements(r.Context(), period, includeHoldings)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "collection movements are unavailable")
+		return
+	}
+	writeJSON(w, http.StatusOK, movements)
+}
+
+func (api *API) marketOwnedGradedHistory(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "private, no-store")
+	period, ok := market.ParsePeriod(r.URL.Query().Get("period"))
+	if !ok {
+		writeError(w, http.StatusBadRequest, "period must be 1d, 1w, 1m, 1y, or all")
+		return
+	}
+	entryID, err := strconv.ParseInt(r.PathValue("entryID"), 10, 64)
+	if err != nil || entryID <= 0 {
+		writeError(w, http.StatusBadRequest, "entry id is invalid")
+		return
+	}
+	history, err := api.collection.GradedMarketHistory(r.Context(), entryID, period)
+	if errors.Is(err, pgx.ErrNoRows) {
+		writeError(w, http.StatusNotFound, "graded price history was not found")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "graded price history is unavailable")
+		return
+	}
+	writeJSON(w, http.StatusOK, history)
+}
+
 func (api *API) marketVariantHistory(w http.ResponseWriter, r *http.Request) {
 	period, ok := market.ParsePeriod(r.URL.Query().Get("period"))
 	if !ok {
@@ -149,8 +182,14 @@ func marketCondition(value string) (string, bool) {
 	if condition == "" {
 		return "Near Mint", true
 	}
-	_, ok := marketConditions[condition]
-	return condition, ok
+	return condition, market.IsRawCondition(condition)
+}
+
+func marketMovementCondition(value string) (string, bool) {
+	if strings.EqualFold(strings.TrimSpace(value), market.AllConditions) {
+		return market.AllConditions, true
+	}
+	return marketCondition(value)
 }
 
 func marketEdition(value string) (string, bool) {

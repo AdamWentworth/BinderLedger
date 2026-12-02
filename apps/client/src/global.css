@@ -23,14 +23,10 @@ body {
   color: #f4f7ff;
 }
 
-[data-folder-drag] > [role='button'] {
+[data-folder-drag] {
   cursor: grab;
 }
 
-[data-folder-drag='active'] > [role='button'] {
+[data-folder-drag='active'] {
   cursor: grabbing;
-}
-
-[data-folder-reordering='true'] > [role='button'] {
-  touch-action: none;
 }

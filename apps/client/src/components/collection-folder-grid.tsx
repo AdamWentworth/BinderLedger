@@ -207,7 +207,10 @@ export function CollectionFolderGrid({
           style={[styles.tile, styles.dragPreview, {
             left: placement.left, top: placement.top, width: placement.width,
           }]}>
-          <TileContent item={folders[placement.from]} handle />
+          <TileContent item={folders[placement.from]} hasHandle />
+          <View style={styles.handle}>
+            <FolderGrip />
+          </View>
         </View>
       ) : null}
     </View>
@@ -233,17 +236,14 @@ function DraggableFolder({
   lastIndex: number;
   onMeasure?: (layout: LayoutRectangle) => void;
 }) {
-  const [dragged, setDragged] = useState(false);
   const id = folder.id;
-  const gesture = useMemo(() => {
-    const pan = Gesture.Pan()
-      .enabled(enabled)
+  const gesture = useMemo(() => (
+    Gesture.Pan()
       .minDistance(6)
       .maxPointers(1)
       .runOnJS(true)
       .activeCursor('grabbing')
       .onStart((event) => {
-        setDragged(true);
         startDrag(id, index, {
           x: event.absoluteX - event.translationX,
           y: event.absoluteY - event.translationY,
@@ -251,9 +251,8 @@ function DraggableFolder({
       })
       .onUpdate((event) => updateDrag(id, { x: event.absoluteX, y: event.absoluteY }))
       .onEnd((event, success) => endDrag(id, success ? { x: event.absoluteX, y: event.absoluteY } : undefined))
-      .onFinalize(() => endDrag(id));
-    return Platform.OS !== 'web' && !editing ? pan.activateAfterLongPress(180) : pan;
-  }, [editing, enabled, endDrag, id, index, startDrag, updateDrag]);
+      .onFinalize(() => endDrag(id))
+  ), [endDrag, id, index, startDrag, updateDrag]);
 
   const keyControls = enabled && editing && Platform.OS === 'web' ? {
     onKeyDown: (event: KeyboardEvent) => {
@@ -268,55 +267,71 @@ function DraggableFolder({
     },
   } : {};
 
-  const dragCursor = Platform.OS === 'web' && enabled
-    ? { dataSet: { folderDrag: lifted ? 'active' : 'ready', folderReordering: editing } }
+  const dragCursor = Platform.OS === 'web'
+    ? { dataSet: { folderDrag: lifted ? 'active' : 'ready' } }
     : {};
   const metricsID = `collection-folder-${id}-financials`;
   const description = Platform.OS === 'web' && !editing ? { 'aria-describedby': metricsID } : {};
 
   return (
-    <GestureDetector gesture={gesture} touchAction="pan-y">
-      <View
-        {...dragCursor}
-        collapsable={false}
-        onLayout={onMeasure ? ({ nativeEvent }) => onMeasure(nativeEvent.layout) : undefined}
-        style={{ width: width || '100%' }}>
-        <Pressable
-          {...keyControls}
-          {...description}
-          accessibilityLabel={`${folder.name}, ${folder.totals.copies.toLocaleString()} ${folder.totals.copies === 1 ? 'card' : 'cards'}`}
-          accessibilityRole="button"
-          accessibilityHint={editing ? 'Drag or use the arrow keys to move this folder.' : undefined}
-          accessibilityActions={enabled && editing ? [
-            { name: 'decrement', label: 'Move earlier' },
-            { name: 'increment', label: 'Move later' },
-          ] : undefined}
-          onAccessibilityAction={({ nativeEvent }) => {
-            const { actionName } = nativeEvent;
-            if (!enabled || !editing || (actionName !== 'increment' && actionName !== 'decrement')) return;
-            const destination = index + (actionName === 'decrement' ? -1 : 1);
-            if (destination >= 0 && destination <= lastIndex) onMove(id, destination);
-          }}
-          onPressIn={() => setDragged(false)}
-          onPress={() => {
-            if (!editing && !dragged) onOpen(id);
-          }}
-          style={({ pressed }) => [
-            styles.tile,
-            pressed && styles.pressed,
-            target && styles.dropTarget,
-            lifted && styles.lifted,
-          ]}>
-          <TileContent item={folder} handle={enabled} metricsID={metricsID} />
-        </Pressable>
-      </View>
-    </GestureDetector>
+    <View
+      collapsable={false}
+      onLayout={onMeasure ? ({ nativeEvent }) => onMeasure(nativeEvent.layout) : undefined}
+      style={{ width: width || '100%' }}>
+      <Pressable
+        {...keyControls}
+        {...description}
+        accessibilityLabel={`${folder.name}, ${folder.totals.copies.toLocaleString()} ${folder.totals.copies === 1 ? 'card' : 'cards'}`}
+        accessibilityRole="button"
+        accessibilityHint={editing ? (Platform.OS === 'web'
+          ? 'Drag the top-right handle or use the arrow keys to move this folder.'
+          : 'Use the top-right handle or the move actions to rearrange this folder.') : undefined}
+        accessibilityActions={enabled && editing ? [
+          { name: 'decrement', label: 'Move earlier' },
+          { name: 'increment', label: 'Move later' },
+        ] : undefined}
+        onAccessibilityAction={({ nativeEvent }) => {
+          const { actionName } = nativeEvent;
+          if (!enabled || !editing || (actionName !== 'increment' && actionName !== 'decrement')) return;
+          const destination = index + (actionName === 'decrement' ? -1 : 1);
+          if (destination >= 0 && destination <= lastIndex) onMove(id, destination);
+        }}
+        onPress={editing ? undefined : () => onOpen(id)}
+        style={({ pressed }) => [
+          styles.tile,
+          pressed && styles.pressed,
+          target && styles.dropTarget,
+          lifted && styles.lifted,
+        ]}>
+        <TileContent item={folder} hasHandle={enabled} metricsID={metricsID} />
+      </Pressable>
+      {enabled ? (
+        <GestureDetector gesture={gesture} touchAction="none">
+          <View
+            {...dragCursor}
+            collapsable={false}
+            importantForAccessibility="no"
+            style={styles.handle}
+            testID={`folder-drag-handle-${id}`}>
+            <FolderGrip />
+          </View>
+        </GestureDetector>
+      ) : null}
+    </View>
   );
 }
 
-function TileContent({ item, handle = false, summary = false, metricsID }: {
+function FolderGrip() {
+  return (
+    <View pointerEvents="none" style={styles.grip}>
+      <Grip color={colors.paper} size={17} />
+    </View>
+  );
+}
+
+function TileContent({ item, hasHandle = false, summary = false, metricsID }: {
   item: InventoryTile;
-  handle?: boolean;
+  hasHandle?: boolean;
   summary?: boolean;
   metricsID?: string;
 }) {
@@ -326,15 +341,10 @@ function TileContent({ item, handle = false, summary = false, metricsID }: {
       <View style={[styles.banner, summary && styles.summaryBanner]}>
         <View pointerEvents="none" style={StyleSheet.absoluteFill}>{cover}</View>
         {!summary ? <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.scrim]} /> : null}
-        <View style={[styles.bannerTitle, handle && styles.bannerTitleWithHandle]}>
+        <View style={[styles.bannerTitle, hasHandle && styles.bannerTitleWithHandle]}>
           <Text numberOfLines={2} style={[styles.name, summary && styles.summaryName]}>{name}</Text>
           {caption ? <Text style={styles.caption}>{caption}</Text> : null}
         </View>
-        {handle ? (
-          <View pointerEvents="none" style={styles.handle}>
-            <Grip color={colors.paper} size={17} />
-          </View>
-        ) : null}
         <View style={styles.count}>
           <Text style={[styles.countNumber, summary && styles.summaryCount]}>{totals.copies.toLocaleString()}</Text>
           <Text style={styles.countLabel}>{totals.copies === 1 ? 'Card' : 'Cards'}</Text>
@@ -463,15 +473,21 @@ const styles = StyleSheet.create({
   },
   handle: {
     alignItems: 'center',
+    height: 44,
+    justifyContent: 'center',
+    position: 'absolute',
+    right: 0,
+    top: 0,
+    width: 44,
+  },
+  grip: {
+    alignItems: 'center',
     backgroundColor: 'rgba(3, 15, 32, 0.75)',
     borderColor: colors.border,
     borderRadius: 6,
     borderWidth: 1,
     height: 27,
     justifyContent: 'center',
-    position: 'absolute',
-    right: spacing.sm,
-    top: spacing.sm,
     width: 27,
   },
 });

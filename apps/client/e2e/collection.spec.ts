@@ -21,6 +21,58 @@ const common: Omit<CollectionEntry, 'id' | 'cardId' | 'cardName' | 'folder' | 'q
   priceDate: null,
 };
 
+test('scrolls from a folder body and saves a reorder started on its handle', async ({ page }) => {
+  const folders = ['Binder', 'Trades', 'Promos', 'Extras', 'Sealed', 'Archive'].map((name, index) => ({
+    id: index + 1, name, coverUrl: null, coverEntryId: null,
+  }));
+  await page.route('**/api/collection', (route) => route.fulfill({ json: { folders, entries: [] } }));
+  await page.route('**/api/collection/value-movements?*', (route) => route.fulfill({ json: null }));
+  await page.route('**/api/collection/folders/order', async (route) => {
+    const { folderIds } = route.request().postDataJSON() as { folderIds: number[] };
+    const reordered = folderIds.map((id) => folders.find((folder) => folder.id === id)!);
+    folders.splice(0, folders.length, ...reordered);
+    await route.fulfill({ status: 204 });
+  });
+
+  const touch = await page.context().newCDPSession(page);
+  await page.goto('/collection');
+  const binder = page.getByRole('button', { name: 'Binder, 0 cards' });
+  const trades = page.getByRole('button', { name: 'Trades, 0 cards' });
+  const save = page.getByRole('button', { name: 'Save order' });
+  await page.getByRole('button', { name: 'Reorder folders' }).tap();
+  await expect(save).toBeDisabled();
+  await binder.scrollIntoViewIfNeeded();
+
+  async function drag(from: { x: number; y: number }, endY: number) {
+    await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [from] });
+    for (let step = 1; step <= 8; step++) {
+      const point = { x: from.x, y: from.y + (endY - from.y) * step / 8 };
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [point] });
+    }
+    await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  }
+
+  const body = (await binder.boundingBox())!;
+  const bodyPoint = { x: body.x + body.width / 2, y: body.y + body.height / 2 };
+  await drag(bodyPoint, bodyPoint.y - 170);
+  await expect.poll(async () => (await binder.boundingBox())!.y).toBeLessThan(body.y - 60);
+  await expect(save).toBeDisabled();
+
+  const handle = page.getByTestId('folder-drag-handle-1');
+  await handle.scrollIntoViewIfNeeded();
+  const grip = (await handle.boundingBox())!;
+  const target = (await trades.boundingBox())!;
+  await drag({ x: grip.x + grip.width / 2, y: grip.y + grip.height / 2 }, target.y + target.height / 2);
+  await expect(save).toBeEnabled();
+  const [saved] = await Promise.all([
+    page.waitForRequest((request) => request.method() === 'POST' && request.url().endsWith('/folders/order'), { timeout: 5_000 }),
+    save.click(),
+  ]);
+  expect(saved.postDataJSON()).toEqual({ folderIds: [2, 1, 3, 4, 5, 6] });
+  await expect(page.getByRole('button', { name: 'Reorder folders' })).toBeVisible();
+  expect((await trades.boundingBox())!.y).toBeLessThan((await binder.boundingBox())!.y);
+});
+
 test('shows market value change for every folder and keeps the selected period when opening cards', async ({ page }) => {
   await page.route('**/api/collection', (route) => route.fulfill({ json: {
     folders: [

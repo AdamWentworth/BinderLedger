@@ -7,6 +7,7 @@ import {
   Flashlight,
   FlashlightOff,
   ImagePlus,
+  Plus,
   RotateCcw,
   ScanLine,
   Search,
@@ -25,6 +26,8 @@ import {
   View,
 } from 'react-native';
 
+import { CollectionDialog } from '@/components/collection-actions';
+import { CollectionAddPanel } from '@/components/collection-add-panel';
 import { Screen } from '@/components/screen';
 import {
   CardBounds,
@@ -398,6 +401,7 @@ export default function ScanScreen() {
             </View>
             {error ? <Text style={styles.errorText}>{error}</Text> : null}
             <Pressable
+              accessibilityRole="button"
               disabled={busy}
               onPress={uploadScan}
               style={({ pressed }) => [
@@ -484,6 +488,7 @@ function DesktopUploadState({
         </View>
         <Pressable
           accessibilityLabel={`Choose card ${activeSide} photo`}
+          accessibilityRole="button"
           disabled={busy}
           onPress={() => void onPick(activeSide)}
           style={({ pressed }) => [
@@ -575,6 +580,9 @@ function RecognitionState({
   onReset: () => void;
   session: ScanSession | null;
 }) {
+  const [adding, setAdding] = useState(false);
+  const [collectionNotice, setCollectionNotice] = useState('');
+
   if (!session || session.status === 'captured' || session.status === 'processing') {
     return (
       <View style={styles.completeState}>
@@ -608,6 +616,7 @@ function RecognitionState({
     const selected = session.candidates.find(
       (candidate) => candidate.rank === session.confirmation?.candidateRank,
     );
+    const canAdd = session.confirmation.decision === 'confirmed' && selected && !collectionNotice;
     return (
       <View style={styles.completeState}>
         <View style={styles.completeIcon}>
@@ -624,7 +633,28 @@ function RecognitionState({
         {session.purpose === 'condition' ? (
           <Text style={styles.conditionNote}>Both card faces remain stored for later condition analysis.</Text>
         ) : null}
-        <ScanAnotherButton onPress={onReset} />
+        {canAdd && !adding ? (
+          <Pressable accessibilityRole="button" onPress={() => setAdding(true)} style={[styles.primaryButton, styles.scanAnotherButton]}>
+            <Plus color={colors.canvas} size={19} />
+            <Text style={styles.primaryButtonText}>Add to Collection</Text>
+          </Pressable>
+        ) : null}
+        {collectionNotice ? (
+          <Text accessibilityLiveRegion="polite" style={styles.conditionNote}>{collectionNotice}</Text>
+        ) : null}
+        <ScanAnotherButton onPress={onReset} secondary={Boolean(canAdd)} />
+        {adding && selected ? (
+          <CollectionDialog title={`Add ${selected.cardName}`} onClose={() => setAdding(false)}>
+            <CollectionAddPanel
+              target={selected}
+              onCancel={() => setAdding(false)}
+              onAdded={(message) => {
+                setAdding(false);
+                setCollectionNotice(message);
+              }}
+            />
+          </CollectionDialog>
+        ) : null}
       </View>
     );
   }
@@ -644,6 +674,7 @@ function RecognitionState({
         {session.candidates.map((candidate) => (
           <Pressable
             accessibilityLabel={`Confirm ${candidate.cardName}, ${candidate.edition}, ${candidate.finish}`}
+            accessibilityRole="button"
             disabled={busy}
             key={`${candidate.cardId}-${candidate.edition}-${candidate.finish}`}
             onPress={() => void onConfirm(candidate.rank)}
@@ -702,17 +733,18 @@ function RecognitionState({
   );
 }
 
-function ScanAnotherButton({ onPress }: { onPress: () => void }) {
+function ScanAnotherButton({ onPress, secondary = false }: { onPress: () => void; secondary?: boolean }) {
   return (
     <Pressable
+      accessibilityRole="button"
       onPress={onPress}
       style={({ pressed }) => [
-        styles.primaryButton,
+        secondary ? styles.secondaryButton : styles.primaryButton,
         styles.scanAnotherButton,
         pressed && styles.buttonPressed,
       ]}>
-      <Camera color={colors.canvas} size={19} />
-      <Text style={styles.primaryButtonText}>Scan another</Text>
+      <Camera color={secondary ? colors.text : colors.canvas} size={19} />
+      <Text style={secondary ? styles.secondaryButtonText : styles.primaryButtonText}>Scan another</Text>
     </Pressable>
   );
 }

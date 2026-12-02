@@ -14,17 +14,18 @@ const periods: { key: MarketPeriod; label: string }[] = [
 type MarketPeriodControlProps = {
   period: MarketPeriod;
   onChange: (period: MarketPeriod) => void;
+  includeAll?: boolean;
 };
 
-export function MarketPeriodControl({ period, onChange }: MarketPeriodControlProps) {
+export function MarketPeriodControl({ period, onChange, includeAll = true }: MarketPeriodControlProps) {
   return (
     <View accessibilityRole="tablist" style={styles.periods}>
-      {periods.map((option) => {
+      {periods.filter((option) => includeAll || option.key !== 'all').map((option) => {
         const selected = option.key === period;
         return (
           <Pressable
             accessibilityRole="tab"
-            accessibilityState={{ selected }}
+            aria-selected={selected}
             key={option.key}
             onPress={() => onChange(option.key)}
             style={[styles.period, selected && styles.periodSelected]}>

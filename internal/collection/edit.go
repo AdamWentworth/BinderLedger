@@ -12,9 +12,10 @@ import (
 )
 
 var (
-	ErrUnknownFolder   = errors.New("Choose an existing collection folder.")
-	ErrUnknownPrinting = errors.New("Choose a catalog printing for this card.")
-	ErrGradedCondition = errors.New("Clear the grader and grade before setting a raw-card condition.")
+	ErrUnknownFolder    = errors.New("Choose an existing collection folder.")
+	ErrUnknownPrinting  = errors.New("Choose a catalog printing for this card.")
+	ErrGradedCondition  = errors.New("Clear the grader and grade before setting a raw-card condition.")
+	ErrInvalidCondition = errors.New("Choose Near Mint, Lightly Played, Moderately Played, Heavily Played, or Damaged.")
 )
 
 type Printing struct {
@@ -42,7 +43,7 @@ func (edit EntryEdit) Validate() error {
 		return errors.New("Enter a whole quantity between 1 and 2,147,483,647.")
 	}
 	if edit.Condition != nil && pricedCondition(*edit.Condition) == "" {
-		return errors.New("Choose Near Mint, Lightly Played, Moderately Played, Heavily Played, or Damaged.")
+		return ErrInvalidCondition
 	}
 	if (edit.Grader == nil) != (edit.Grade == nil) {
 		return errors.New("Enter both the grading company and grade.")
@@ -63,6 +64,18 @@ func (edit EntryEdit) Validate() error {
 		}
 	}
 	return nil
+}
+
+func (edit EntryEdit) grading() (grader, grade *string) {
+	if edit.Grader == nil || edit.Grade == nil {
+		return nil, nil
+	}
+	company := strings.ToUpper(strings.TrimSpace(*edit.Grader))
+	if company == "" {
+		return nil, nil
+	}
+	score := strings.TrimSpace(*edit.Grade)
+	return &company, &score
 }
 
 // Shared listings can belong to another set only for a cataloged printing edition.
@@ -103,11 +116,7 @@ func (repository *Repository) UpdateEntry(ctx context.Context, id int64, edit En
 		return err
 	}
 	if edit.Grader != nil && edit.Grade != nil {
-		gradingCompany, score := strings.ToUpper(strings.TrimSpace(*edit.Grader)), strings.TrimSpace(*edit.Grade)
-		grader, grade = nil, nil
-		if gradingCompany != "" {
-			grader, grade = &gradingCompany, &score
-		}
+		grader, grade = edit.grading()
 	}
 	if grader != nil && edit.Condition != nil {
 		return ErrGradedCondition
@@ -147,6 +156,69 @@ func (repository *Repository) UpdateEntry(ctx context.Context, id int64, edit En
 		`, oldFolder, id); err != nil {
 			return fmt.Errorf("clear moved collection cover: %w", err)
 		}
+	}
+	return tx.Commit(ctx)
+}
+
+func (repository *Repository) SetEntryCondition(ctx context.Context, id int64, condition string) error {
+	if pricedCondition(condition) == "" {
+		return ErrInvalidCondition
+	}
+	var grader *string
+	err := repository.db.QueryRow(ctx, `
+		WITH entry AS MATERIALIZED (
+			SELECT id, grader FROM collection_entries WHERE id = $1 FOR UPDATE
+		), updated AS (
+			UPDATE collection_entries card SET market_condition = $2, condition_label = $2
+			FROM entry WHERE card.id = entry.id AND entry.grader IS NULL
+		)
+		SELECT grader FROM entry
+	`, id, condition).Scan(&grader)
+	if err != nil {
+		return err
+	}
+	if grader != nil {
+		return ErrGradedCondition
+	}
+	return nil
+}
+
+func (repository *Repository) MoveEntries(ctx context.Context, ids []int64, folderID int64) error {
+	tx, err := repository.db.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+
+	var found int
+	if err := tx.QueryRow(ctx, `
+		SELECT count(*) FROM (
+			SELECT id FROM collection_entries WHERE id = ANY($1) ORDER BY id FOR UPDATE
+		) entries
+	`, ids).Scan(&found); err != nil {
+		return err
+	}
+	if found != len(ids) {
+		return pgx.ErrNoRows
+	}
+	var name string
+	err = tx.QueryRow(ctx, `SELECT name FROM collection_folders WHERE id = $1 FOR KEY SHARE`, folderID).Scan(&name)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrUnknownFolder
+	}
+	if err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `
+		UPDATE collection_entries SET folder = $2 WHERE id = ANY($1) AND folder <> $2
+	`, ids, name); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `
+		UPDATE collection_folders SET cover_entry_id = NULL
+		WHERE id <> $2 AND cover_entry_id = ANY($1)
+	`, ids, folderID); err != nil {
+		return err
 	}
 	return tx.Commit(ctx)
 }

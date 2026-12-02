@@ -9,6 +9,7 @@ import {
   History,
   LineChart,
   Pencil,
+  Plus,
   X,
 } from 'lucide-react-native';
 import { type ReactNode, useRef, useState } from 'react';
@@ -26,6 +27,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { CollectionAddPanel } from '@/components/collection-add-panel';
 import { MarketMovementValue } from '@/components/market-movement-value';
 import { MarketPeriodControl } from '@/components/market-period-control';
 import { PriceHistoryChart } from '@/components/price-history-chart';
@@ -51,19 +53,22 @@ import {
 
 type CardDetailModalProps = {
   listing: CatalogListing | null;
+  allowCollectionAdd?: boolean;
+  initialPeriod?: MarketPeriod;
   onClose: () => void;
 };
 
-export function CardDetailModal({ listing, onClose }: CardDetailModalProps) {
+export function CardDetailModal({ listing, allowCollectionAdd, initialPeriod, onClose }: CardDetailModalProps) {
   if (!listing) return null;
-  return <CardDetailContent key={listing.id} listing={listing} onClose={onClose} />;
+  return <CardDetailContent key={listing.id} listing={listing} allowCollectionAdd={allowCollectionAdd} initialPeriod={initialPeriod} onClose={onClose} />;
 }
 
 type OwnedCardDetail = {
   entry: CollectionEntry;
   summary: ReactNode;
   editor?: ReactNode;
-  onEdit: () => void;
+  onEdit?: () => void;
+  initialPeriod?: MarketPeriod;
   onClose: () => void;
 };
 
@@ -110,12 +115,14 @@ export function OwnedCardDetailModal({ entry, ...owned }: OwnedCardDetail) {
 type CardDetailContentProps = {
   listing: CatalogListing;
   onClose: () => void;
+  allowCollectionAdd?: boolean;
+  initialPeriod?: MarketPeriod;
   owned?: OwnedCardDetail & { pricingStatus?: 'loading' | 'unavailable' };
 };
 
 type PriceView = 'conditions' | 'graded';
 
-function CardDetailContent({ listing, onClose, owned }: CardDetailContentProps) {
+function CardDetailContent({ listing, onClose, allowCollectionAdd = false, initialPeriod, owned }: CardDetailContentProps) {
   const { width } = useWindowDimensions();
   const compact = width < 680;
   const initialVariant =
@@ -123,8 +130,10 @@ function CardDetailContent({ listing, onClose, owned }: CardDetailContentProps) 
       (variant) => variant.id === listing.selectedVariantId && variant.currentPrice !== null,
     ) ?? listing.variants.find((variant) => variant.currentPrice !== null);
   const [historyVariantID, setHistoryVariantID] = useState<string>();
-  const [period, setPeriod] = useState<MarketPeriod>('1m');
+  const [period, setPeriod] = useState<MarketPeriod>(owned?.initialPeriod ?? initialPeriod ?? '1m');
   const [priceView, setPriceView] = useState<PriceView>(owned?.entry.grader ? 'graded' : 'conditions');
+  const [adding, setAdding] = useState(false);
+  const [collectionNotice, setCollectionNotice] = useState('');
   const scrollViewRef = useRef<ScrollView>(null);
   const historyOffset = useRef<number | null>(null);
   const pendingHistoryScroll = useRef(false);
@@ -147,7 +156,7 @@ function CardDetailContent({ listing, onClose, owned }: CardDetailContentProps) 
   const historyQuery = useQuery({
     queryKey: ['market', 'history', selectedVariantID, period],
     queryFn: ({ signal }) => getVariantHistory(selectedVariantID, period, signal),
-    enabled: !owned?.editor && priceView === 'conditions' && selectedVariantID !== '',
+    enabled: !owned?.editor && !adding && priceView === 'conditions' && selectedVariantID !== '',
     placeholderData: keepPreviousData,
   });
   const history = historyQuery.data;
@@ -191,12 +200,12 @@ function CardDetailContent({ listing, onClose, owned }: CardDetailContentProps) 
               </Text>
             </View>
             <View style={styles.headerActions}>
-              {owned ? !owned.editor && (
+              {owned ? !owned.editor && owned.onEdit && (
                 <Pressable accessibilityRole="button" onPress={owned.onEdit} style={styles.editButton}>
                   <Pencil color={colors.brand} size={14} />
                   <Text style={styles.editText}>Edit card</Text>
                 </Pressable>
-              ) : <CardWatchButton listing={listing} />}
+              ) : adding ? null : <CardWatchButton listing={listing} />}
               <Pressable
                 accessibilityLabel="Close card details"
                 accessibilityRole="button"
@@ -209,13 +218,39 @@ function CardDetailContent({ listing, onClose, owned }: CardDetailContentProps) 
           </View>
 
           <ScrollView
-            key={owned?.editor ? 'edit' : 'details'}
+            key={owned?.editor ? 'edit' : adding ? 'add' : 'details'}
             contentContainerStyle={styles.modalBody}
             keyboardShouldPersistTaps="handled"
             ref={scrollViewRef}>
-            {owned?.editor ?? (
+            {owned?.editor ?? (adding ? (
+              <CollectionAddPanel
+                target={listing}
+                onCancel={() => setAdding(false)}
+                onAdded={(message) => {
+                  setAdding(false);
+                  setCollectionNotice(message);
+                }}
+              />
+            ) : (
               <>
                 {owned?.summary}
+                {allowCollectionAdd ? (
+                  <View style={styles.collectionActions}>
+                    <Pressable
+                      accessibilityRole="button"
+                      onPress={() => {
+                        setCollectionNotice('');
+                        setAdding(true);
+                      }}
+                      style={[styles.editButton, styles.collectionAddButton]}>
+                      <Plus color={colors.brand} size={16} />
+                      <Text style={styles.editText}>Add to Collection</Text>
+                    </Pressable>
+                    {collectionNotice ? (
+                      <Text accessibilityLiveRegion="polite" style={styles.collectionNotice}>{collectionNotice}</Text>
+                    ) : null}
+                  </View>
+                ) : null}
                 {owned?.pricingStatus ? (
                   <View accessibilityLiveRegion="polite" style={styles.pricingStatus}>
                     {owned.pricingStatus === 'loading' ? <ActivityIndicator color={colors.brand} /> : null}
@@ -461,7 +496,7 @@ function CardDetailContent({ listing, onClose, owned }: CardDetailContentProps) 
                   </View>
                 ) : null}
               </>
-            )}
+            ))}
           </ScrollView>
         </View>
       </SafeAreaView>
@@ -543,6 +578,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.sm,
   },
   editText: { color: colors.text, fontSize: 12, fontWeight: '800' },
+  collectionActions: { alignItems: 'center', flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
+  collectionAddButton: { minHeight: 44 },
+  collectionNotice: { color: colors.positive, flexShrink: 1, fontSize: 13 },
   cardName: {
     color: colors.text,
     fontSize: 22,

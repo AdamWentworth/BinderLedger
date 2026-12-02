@@ -553,7 +553,7 @@ export default function CatalogScreen() {
           values={{ condition, edition, finish, gradedOnly, sort }}
         />
       ) : null}
-      <CardDetailModal listing={selectedListing} onClose={() => setSelectedListing(null)} />
+      <CardDetailModal allowCollectionAdd listing={selectedListing} onClose={() => setSelectedListing(null)} />
       <SetDetailModal set={selectedPricingSet} onClose={() => setSelectedPricingSet(null)} />
     </Screen>
   );

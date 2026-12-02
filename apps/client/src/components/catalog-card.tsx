@@ -117,6 +117,7 @@ export function CatalogCardTile({ condition, density, listing, onPress }: Catalo
               numberOfLines={1}
               style={[
                 styles.priceCompact,
+                displayedPrice.length > 11 && styles.longPrice,
                 unavailable && !estimated && styles.priceUnavailable,
                 estimated && styles.priceReference,
               ]}>
@@ -195,6 +196,7 @@ export function CatalogCardTile({ condition, density, listing, onPress }: Catalo
               style={[
                 styles.price,
                 density === 'large' && styles.priceLarge,
+                displayedPrice.length > 11 && styles.longPrice,
                 unavailable && !estimated && styles.priceUnavailable,
                 estimated && styles.priceReference,
               ]}>
@@ -383,12 +385,15 @@ const styles = StyleSheet.create({
     borderTopColor: colors.border,
     borderTopWidth: 1,
     flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: spacing.xs,
     justifyContent: 'space-between',
     marginTop: spacing.xs,
     paddingTop: spacing.sm,
   },
   priceLabel: {
     color: colors.textMuted,
+    flexShrink: 1,
     fontSize: 11,
     fontWeight: '800',
   },
@@ -396,6 +401,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     flexDirection: 'row',
     gap: spacing.xs,
+    maxWidth: '100%',
     minWidth: 0,
   },
   priceLabelFlagged: {
@@ -408,10 +414,13 @@ const styles = StyleSheet.create({
     color: colors.brand,
     fontSize: 15,
     fontWeight: '800',
+    marginLeft: 'auto',
+    maxWidth: '100%',
   },
   priceLarge: {
     fontSize: 17,
   },
+  longPrice: { fontSize: 12 },
   priceCompact: {
     color: colors.brand,
     flexShrink: 1,

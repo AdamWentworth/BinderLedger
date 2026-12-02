@@ -1,19 +1,28 @@
 import { Image } from 'expo-image';
-import { ArrowLeft, ImageOff, ImagePlus, Layers, X } from 'lucide-react-native';
-import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
-import { FlatList, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ArrowLeft, Check, FolderInput, ImageOff, ImagePlus, Layers, ListChecks, Pencil, X } from 'lucide-react-native';
+import { type ReactNode, useMemo, useRef, useState } from 'react';
+import { FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { OwnedCardDetailModal } from '@/components/card-detail-modal';
+import { CollectionConditionForm, CollectionDialog, CollectionMoveForm } from '@/components/collection-actions';
 import { CollectionEntryEditor } from '@/components/collection-entry-editor';
 import { EmptyState } from '@/components/empty-state';
 import { SearchField } from '@/components/search-field';
 import { SelectionMenu, type SelectionOption } from '@/components/selection-menu';
 import { colors, contentMaxWidth, spacing } from '@/constants/theme';
-import { type CollectionEntry, type CollectionEntryEdit, type CollectionFolder, formatCurrency, marketConditions, resolveImageURL } from '@/lib/api';
+import { type CollectionEntry, type CollectionEntryEdit, type CollectionFolder, formatCurrency, type MarketCondition, marketConditions, resolveImageURL } from '@/lib/api';
 import { getCatalogItemWidth } from '@/lib/catalog-layout';
 
 type CardSort = 'price' | 'name' | 'number';
+
+export type CollectionGalleryFilters = {
+  query: string;
+  sort: CardSort;
+  condition: MarketCondition | '';
+};
+
+const defaultCollectionGalleryFilters: CollectionGalleryFilters = { query: '', sort: 'price', condition: '' };
 
 const cardAspectRatio = 5 / 7;
 const sortOptions: SelectionOption<CardSort>[] = [
@@ -21,7 +30,7 @@ const sortOptions: SelectionOption<CardSort>[] = [
   { label: 'Card name', value: 'name' },
   { label: 'Set and number', value: 'number' },
 ];
-const conditionOptions = [
+const conditionOptions: SelectionOption<CollectionGalleryFilters['condition']>[] = [
   { label: 'All conditions', value: '' },
   ...marketConditions.map((value) => ({ label: value, value })),
 ];
@@ -43,26 +52,46 @@ export function matchesCollectionCard(entry: CollectionEntry, query: string): bo
     .includes(query);
 }
 
+export function normalizeCollectionGalleryFilters(filters?: CollectionGalleryFilters): CollectionGalleryFilters {
+  if (!filters) return defaultCollectionGalleryFilters;
+  return {
+    query: typeof filters.query === 'string' ? filters.query : '',
+    sort: sortOptions.some(({ value }) => value === filters.sort) ? filters.sort : 'price',
+    condition: conditionOptions.some(({ value }) => value === filters.condition) ? filters.condition : '',
+  };
+}
+
 export function CollectionCardGallery({
-  title, entries, folders, contentWidth, compact, onBack, onSave, coverEditor, renderCardAction,
+  title, entries, folders, contentWidth, compact, filters, onFiltersChange, getScrollOffset, onScrollOffset,
+  onBack, onSave, onMove, onSetCondition, onRename, coverEditor, renderCardAction, valueChange,
 }: {
   title: string;
   entries: CollectionEntry[];
   folders: CollectionFolder[];
   contentWidth: number;
   compact: boolean;
+  filters: CollectionGalleryFilters;
+  onFiltersChange: (filters: CollectionGalleryFilters) => void;
+  getScrollOffset: () => number;
+  onScrollOffset: (offset: number) => void;
   onBack: () => void;
   onSave: (entryId: number, edit: CollectionEntryEdit) => Promise<void>;
+  onMove: (entryIds: number[], folderId: number) => Promise<void>;
+  onSetCondition: (entryId: number, condition: MarketCondition) => Promise<void>;
+  onRename?: () => void;
   coverEditor?: ReactNode;
   renderCardAction?: (entry: CollectionEntry) => ReactNode;
+  valueChange?: ReactNode;
 }) {
-  const [query, setQuery] = useState('');
-  const [sort, setSort] = useState<CardSort>('price');
-  const [condition, setCondition] = useState('');
-  const [dialog, setDialog] = useState<number | 'cover' | null>(null);
+  const { query, sort, condition } = filters;
+  const [dialog, setDialog] = useState<number | 'cover' | 'move' | null>(null);
   const [editing, setEditing] = useState(false);
+  const [quickAction, setQuickAction] = useState<'condition' | 'move' | null>(null);
+  const [selection, setSelection] = useState<Set<number> | null>(null);
+  const [notice, setNotice] = useState('');
   const [listWidth, setListWidth] = useState(0);
   const list = useRef<FlatList<CollectionEntry>>(null);
+  const restoringOffset = useRef(true);
   // The measured content excludes a classic scrollbar. Leave room for overlay indicators too.
   const availableWidth = Math.max(0, (listWidth || contentWidth) - spacing.md);
   const columns = availableWidth < 560 ? 3 : availableWidth < 760 ? 4 : availableWidth < 960 ? 5 : 6;
@@ -74,15 +103,40 @@ export function CollectionCardGallery({
     .sort(sortEntries[sort]), [entries, condition, search, sort]);
   const copies = visible.reduce((sum, entry) => sum + entry.quantity, 0);
   const selected = typeof dialog === 'number' ? entries.find((entry) => entry.id === dialog) : undefined;
+  const selectedEntries = selection ? entries.filter((entry) => selection.has(entry.id)) : [];
+  const selectedCopies = selectedEntries.reduce((sum, entry) => sum + entry.quantity, 0);
+  const hiddenCopies = selection
+    ? selectedCopies - visible.reduce((sum, entry) => sum + (selection.has(entry.id) ? entry.quantity : 0), 0)
+    : 0;
+  const canSelectShown = !!selection && visible.some((entry) => !selection.has(entry.id));
 
   function closeDialog() {
     setDialog(null);
     setEditing(false);
+    setQuickAction(null);
   }
 
-  useEffect(() => {
+  function updateFilters(patch: Partial<CollectionGalleryFilters>) {
+    onScrollOffset(0);
     list.current?.scrollToOffset({ animated: false, offset: 0 });
-  }, [condition, search, sort]);
+    onFiltersChange({ ...filters, ...patch });
+  }
+
+  function toggleSelected(id: number) {
+    setSelection((current) => {
+      if (!current) return current;
+      const next = new Set(current);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
+  function reportMove(count: number, folder: string) {
+    setSelection(null);
+    closeDialog();
+    setNotice(`Moved ${count.toLocaleString()} ${count === 1 ? 'card' : 'cards'} to ${folder}.`);
+  }
 
   return (
     <SafeAreaView edges={['top']} style={styles.screen}>
@@ -92,12 +146,28 @@ export function CollectionCardGallery({
             <ArrowLeft color={colors.brand} size={22} />
           </Pressable>
           <View style={styles.heading}>
-            <Text accessibilityRole="header" style={styles.title}>{title}</Text>
+            <Text accessibilityRole="header" numberOfLines={2} style={styles.title}>{title}</Text>
             <Text accessibilityLiveRegion="polite" style={styles.count}>
               {copies.toLocaleString()} {copies === 1 ? 'card' : 'cards'}
             </Text>
           </View>
-          {coverEditor ? (
+          <Pressable
+            accessibilityLabel={selection ? 'Cancel selection' : 'Select cards'}
+            accessibilityRole="button"
+            accessibilityState={{ selected: selection !== null }}
+            onPress={() => {
+              setNotice('');
+              setSelection(selection ? null : new Set());
+            }}
+            style={styles.iconButton}>
+            {selection ? <X color={colors.brand} size={20} /> : <ListChecks color={colors.brand} size={20} />}
+          </Pressable>
+          {onRename && !selection ? (
+            <Pressable accessibilityLabel="Rename folder" accessibilityRole="button" onPress={onRename} style={styles.iconButton}>
+              <Pencil color={colors.brand} size={18} />
+            </Pressable>
+          ) : null}
+          {coverEditor && !selection ? (
             <Pressable
               accessibilityLabel="Manage folder cover"
               accessibilityRole="button"
@@ -107,23 +177,45 @@ export function CollectionCardGallery({
             </Pressable>
           ) : null}
         </View>
+        {!selection ? valueChange : null}
         <View style={styles.controls}>
           <View style={[styles.search, compact && styles.searchCompact]}>
-            <SearchField onChangeText={setQuery} value={query} />
+            <SearchField onChangeText={(value) => updateFilters({ query: value })} value={query} />
           </View>
           <View style={styles.selection}>
-            <SelectionMenu accessibilityLabel="Sort cards" label="Sort" onChange={setSort} options={sortOptions} value={sort} />
+            <SelectionMenu accessibilityLabel="Sort cards" label="Sort" onChange={(value) => updateFilters({ sort: value })} options={sortOptions} value={sort} />
           </View>
           <View style={styles.selection}>
             <SelectionMenu
               accessibilityLabel="Filter by condition"
               label="Condition"
-              onChange={setCondition}
+              onChange={(value) => updateFilters({ condition: value })}
               options={conditionOptions}
               value={condition}
             />
           </View>
         </View>
+        {selection ? (
+          <View style={styles.bulkToolbar}>
+            <Text accessibilityLiveRegion="polite" style={styles.bulkCount}>
+              {selectedCopies.toLocaleString()} selected{hiddenCopies ? ` · ${hiddenCopies.toLocaleString()} hidden by filters` : ''}
+            </Text>
+            <Pressable
+              accessibilityRole="button"
+              disabled={!canSelectShown}
+              onPress={() => setSelection(new Set([...selection, ...visible.map((entry) => entry.id)]))}
+              style={[styles.quickButton, !canSelectShown && styles.disabled]}>
+              <Text style={styles.quickLabel}>Select shown</Text>
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              disabled={!selectedEntries.length}
+              onPress={() => setDialog('move')}
+              style={[styles.quickButton, styles.primaryButton, !selectedEntries.length && styles.disabled]}>
+              <Text style={styles.primaryLabel}>Move selected</Text>
+            </Pressable>
+          </View>
+        ) : notice && !selected ? <Text accessibilityLiveRegion="polite" style={styles.notice}>{notice}</Text> : null}
         <FlatList
           key={columns}
           ref={list}
@@ -136,9 +228,32 @@ export function CollectionCardGallery({
           columnWrapperStyle={styles.row}
           contentContainerStyle={styles.list}
           keyboardShouldPersistTaps="handled"
-          onContentSizeChange={(width) => setListWidth(width)}
+          onContentSizeChange={(width, height) => {
+            setListWidth(width);
+            if (!restoringOffset.current || height <= 0) return;
+            restoringOffset.current = false;
+            const offset = getScrollOffset();
+            if (offset > 0) list.current?.scrollToOffset({ animated: false, offset });
+          }}
+          onScroll={({ nativeEvent }) => {
+            if (!restoringOffset.current) onScrollOffset(nativeEvent.contentOffset.y);
+          }}
+          scrollEventThrottle={32}
+          testID="collection-card-list"
+          extraData={selection}
           renderItem={({ item }) => (
-            <CollectionCardTile entry={item} width={tileWidth} onOpen={() => setDialog(item.id)} />
+            <CollectionCardTile
+              entry={item}
+              width={tileWidth}
+              checked={selection ? selection.has(item.id) : undefined}
+              onOpen={() => {
+                if (selection) toggleSelected(item.id);
+                else {
+                  setNotice('');
+                  setDialog(item.id);
+                }
+              }}
+            />
           )}
           ListEmptyComponent={entries.length === 0 ? (
             <EmptyState message="Cataloged cards will appear here." title="No cards yet" />
@@ -159,6 +274,24 @@ export function CollectionCardGallery({
               onSave={(edit) => onSave(selected.id, edit)}
               onCancel={() => setEditing(false)}
               onSaved={closeDialog}
+            />
+          ) : quickAction === 'condition' ? (
+            <CollectionConditionForm
+              entry={selected}
+              onSave={onSetCondition}
+              onSaved={(value) => {
+                setQuickAction(null);
+                setNotice(`Condition set to ${value}.`);
+              }}
+              onCancel={() => setQuickAction(null)}
+            />
+          ) : quickAction === 'move' ? (
+            <CollectionMoveForm
+              entries={[selected]}
+              folders={folders}
+              onMove={onMove}
+              onMoved={reportMove}
+              onCancel={() => setQuickAction(null)}
             />
           ) : undefined}
           summary={(
@@ -187,6 +320,18 @@ export function CollectionCardGallery({
                   ].filter(Boolean).join(' · ')}
                 </Text>
               ) : null}
+              <View style={styles.quickActions}>
+                {!selected.grader ? (
+                  <Pressable accessibilityRole="button" onPress={() => setQuickAction('condition')} style={styles.quickButton}>
+                    <Text style={styles.quickLabel}>Change condition</Text>
+                  </Pressable>
+                ) : null}
+                <Pressable accessibilityRole="button" onPress={() => setQuickAction('move')} style={styles.quickButton}>
+                  <FolderInput color={colors.brand} size={16} />
+                  <Text style={styles.quickLabel}>Move</Text>
+                </Pressable>
+              </View>
+              {notice ? <Text accessibilityLiveRegion="polite" style={styles.notice}>{notice}</Text> : null}
               {renderCardAction?.(selected)}
             </View>
           )}
@@ -195,14 +340,25 @@ export function CollectionCardGallery({
         <CollectionDialog title="Folder cover" onClose={() => setDialog(null)}>
           {coverEditor}
         </CollectionDialog>
+      ) : dialog === 'move' ? (
+        <CollectionDialog title="Move selected cards" onClose={closeDialog}>
+          <CollectionMoveForm
+            entries={selectedEntries}
+            folders={folders}
+            onMove={onMove}
+            onMoved={reportMove}
+            onCancel={closeDialog}
+          />
+        </CollectionDialog>
       ) : null}
     </SafeAreaView>
   );
 }
 
-function CollectionCardTile({ entry, width, onOpen }: {
+function CollectionCardTile({ entry, width, checked, onOpen }: {
   entry: CollectionEntry;
   width: number;
+  checked?: boolean;
   onOpen: () => void;
 }) {
   const price = formatCurrency(entry.unitPrice);
@@ -210,11 +366,17 @@ function CollectionCardTile({ entry, width, onOpen }: {
   return (
     <Pressable
       accessibilityLabel={`${entry.cardName}, ${entry.setName}${entry.number ? `, ${entry.number}` : ''}${grading ? `, ${grading}` : ''}, ${entry.quantity} owned, ${entry.unitPrice === null ? 'price unavailable' : `${price} per card`}`}
-      accessibilityRole="button"
+      accessibilityRole={checked === undefined ? 'button' : 'checkbox'}
+      accessibilityState={checked === undefined ? undefined : { checked }}
       onPress={onOpen}
-      style={({ pressed }) => [styles.cardTile, { width }, pressed && styles.cardPressed]}>
+      style={({ pressed }) => [styles.cardTile, { width }, pressed && styles.cardPressed, checked && styles.selectedCard]}>
       <CollectionCardImage entry={entry} />
       {grading ? <Text numberOfLines={1} style={styles.gradeBadge}>{grading}</Text> : null}
+      {checked !== undefined ? (
+        <View style={[styles.selectionBadge, checked && styles.checkedBadge]}>
+          {checked ? <Check color={colors.canvas} size={15} /> : null}
+        </View>
+      ) : null}
       <View style={styles.cardBar}>
         <Text numberOfLines={1} style={styles.cardQuantity}>×{entry.quantity}</Text>
         <Text adjustsFontSizeToFit numberOfLines={1} style={styles.cardPrice}>{price}</Text>
@@ -259,30 +421,6 @@ function CollectionCardImage({ entry }: { entry: CollectionEntry }) {
   );
 }
 
-function CollectionDialog({ title, onClose, children }: {
-  title: string;
-  onClose: () => void;
-  children: ReactNode;
-}) {
-  return (
-    <Modal animationType="fade" onRequestClose={onClose} transparent visible>
-      <SafeAreaView style={styles.overlay}>
-        <View accessibilityViewIsModal style={styles.dialog}>
-          <View style={styles.dialogHeader}>
-            <Text accessibilityRole="header" style={styles.dialogTitle}>{title}</Text>
-            <Pressable accessibilityLabel="Close" accessibilityRole="button" onPress={onClose} style={styles.iconButton}>
-              <X color={colors.text} size={21} />
-            </Pressable>
-          </View>
-          <ScrollView contentContainerStyle={styles.dialogContent} keyboardShouldPersistTaps="handled">
-            {children}
-          </ScrollView>
-        </View>
-      </SafeAreaView>
-    </Modal>
-  );
-}
-
 const styles = StyleSheet.create({
   screen: { backgroundColor: colors.canvas, flex: 1 },
   container: { alignSelf: 'center', flex: 1, maxWidth: contentMaxWidth, width: '100%' },
@@ -300,6 +438,22 @@ const styles = StyleSheet.create({
   search: { flexGrow: 2, minWidth: 200 },
   searchCompact: { flexBasis: '100%' },
   selection: { flexBasis: 148, flexGrow: 1 },
+  bulkToolbar: {
+    alignItems: 'center', flexDirection: 'row', flexWrap: 'wrap',
+    gap: spacing.sm, paddingBottom: spacing.sm,
+  },
+  bulkCount: { color: colors.textMuted, flexGrow: 1, fontSize: 13 },
+  quickActions: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, marginTop: spacing.xs },
+  quickButton: {
+    alignItems: 'center', backgroundColor: colors.surface, borderColor: colors.border, borderRadius: 6,
+    borderWidth: 1, flexDirection: 'row', gap: spacing.xs, justifyContent: 'center',
+    minHeight: 44, paddingHorizontal: spacing.sm,
+  },
+  quickLabel: { color: colors.text, fontSize: 12, fontWeight: '700' },
+  primaryButton: { backgroundColor: colors.brand, borderColor: colors.brand },
+  primaryLabel: { color: colors.canvas, fontSize: 12, fontWeight: '800' },
+  disabled: { opacity: 0.55 },
+  notice: { color: colors.positive, fontSize: 13, paddingBottom: spacing.xs },
   list: { paddingBottom: spacing.md },
   row: { gap: spacing.sm, marginBottom: spacing.sm },
   cardTile: {
@@ -307,6 +461,12 @@ const styles = StyleSheet.create({
     borderRadius: 7, borderWidth: 1, overflow: 'hidden',
   },
   cardPressed: { opacity: 0.82 },
+  selectedCard: { borderColor: colors.brand, borderWidth: 2 },
+  selectionBadge: {
+    alignItems: 'center', backgroundColor: colors.navigation, borderColor: colors.paper, borderRadius: 4,
+    borderWidth: 1, height: 22, justifyContent: 'center', position: 'absolute', right: 4, top: 4, width: 22,
+  },
+  checkedBadge: { backgroundColor: colors.brand, borderColor: colors.brand },
   gradeBadge: {
     backgroundColor: colors.navigation,
     borderColor: colors.border,
@@ -316,7 +476,7 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: '800',
     left: 4,
-    maxWidth: '90%',
+    maxWidth: '72%',
     paddingHorizontal: 5,
     paddingVertical: 2,
     position: 'absolute',
@@ -335,17 +495,6 @@ const styles = StyleSheet.create({
   image: { height: '100%', width: '100%' },
   missingImage: { alignItems: 'center', flex: 1, gap: spacing.xs, justifyContent: 'center', padding: spacing.xs },
   missingName: { color: colors.paper, fontSize: 12, fontWeight: '700', textAlign: 'center' },
-  overlay: { alignItems: 'center', backgroundColor: colors.overlay, flex: 1, justifyContent: 'center', padding: spacing.md },
-  dialog: {
-    backgroundColor: colors.surface, borderColor: colors.border, borderRadius: 10, borderWidth: 1,
-    maxHeight: '95%', maxWidth: 460, overflow: 'hidden', width: '100%',
-  },
-  dialogHeader: {
-    alignItems: 'center', borderBottomColor: colors.border, borderBottomWidth: 1, flexDirection: 'row',
-    gap: spacing.sm, justifyContent: 'space-between', paddingHorizontal: spacing.md, paddingVertical: spacing.sm,
-  },
-  dialogTitle: { color: colors.text, flexShrink: 1, fontSize: 20, fontWeight: '800' },
-  dialogContent: { gap: spacing.sm, padding: spacing.md },
   ownership: {
     backgroundColor: colors.cardBackdrop,
     borderColor: colors.border,

@@ -23,7 +23,7 @@ export function MarketEditionControl({ edition, onChange }: MarketEditionControl
           <Pressable
             accessibilityLabel={option.accessibilityLabel}
             accessibilityRole="tab"
-            accessibilityState={{ selected }}
+            aria-selected={selected}
             key={option.value || 'all'}
             onPress={() => onChange(option.value)}
             style={({ pressed }) => [

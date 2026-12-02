@@ -11,10 +11,11 @@ import {
   Trash2,
   WalletCards,
 } from 'lucide-react-native';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Pressable,
+  type ScrollView,
   StyleSheet,
   Text,
   View,
@@ -53,6 +54,8 @@ export default function WatchlistScreen() {
   const width = useHydratedWidth();
   const pageWidth = getUsablePageWidth(width);
   const compact = pageWidth < 720;
+  const scroll = useRef<ScrollView>(null);
+  const chartOffset = useRef<number | null>(null);
   const { condition, setCondition } = useCatalogPreferences();
   const [period, setPeriod] = useState<MarketPeriod>('1m');
   const [query, setQuery] = useState('');
@@ -99,10 +102,150 @@ export default function WatchlistScreen() {
   const hasItems = (overview?.summary.cardCount ?? 0) + (overview?.summary.setCount ?? 0) > 0;
   const hasFilteredItems = cards.length + sets.length > 0;
 
+  const watchedItems = (
+    <>
+      {sets.length > 0 ? (
+        <View style={styles.section}>
+          <View style={styles.sectionHeader}>
+            <View style={styles.sectionTitleRow}>
+              <Layers3 color={colors.brass} size={18} />
+              <Text style={styles.sectionTitle}>Watched sets</Text>
+            </View>
+            <Text style={styles.sectionNote}>{sets.length} set editions</Text>
+          </View>
+          <View style={styles.rowList}>
+            {sets.map((set) => (
+              <WatchedSetRow
+                busy={removal.isPending && removal.variables?.kind === 'set' && removal.variables.itemId === set.itemId}
+                key={set.itemId}
+                onRemove={() => removal.mutate({ kind: 'set', itemId: set.itemId })}
+                set={set}
+              />
+            ))}
+          </View>
+        </View>
+      ) : null}
+
+      {cards.length > 0 ? (
+        <View style={styles.section}>
+          <View style={styles.sectionHeader}>
+            <View style={styles.sectionTitleRow}>
+              <Eye color={colors.brass} size={18} />
+              <Text style={styles.sectionTitle}>Watched cards</Text>
+            </View>
+            <Text style={styles.sectionNote}>{cards.length} exact printings</Text>
+          </View>
+          <View style={styles.rowList}>
+            {cards.map((card) => (
+              <WatchedCardRow
+                busy={removal.isPending && removal.variables?.kind === 'card' && removal.variables.itemId === card.itemId}
+                card={card}
+                key={card.itemId}
+                onRemove={() => removal.mutate({ kind: 'card', itemId: card.itemId })}
+                onSelect={() => {
+                  if (!card.variantId) return;
+                  setSelectedVariantID(card.variantId);
+                  if (compact && chartOffset.current !== null) {
+                    scroll.current?.scrollTo({ animated: true, y: Math.max(0, chartOffset.current - spacing.md) });
+                  }
+                }}
+                selected={card.variantId !== null && card.variantId === activeVariantID}
+              />
+            ))}
+          </View>
+        </View>
+      ) : null}
+    </>
+  );
+  const trackedChart = cards.length > 0 ? (
+    <View onLayout={({ nativeEvent }) => { chartOffset.current = nativeEvent.layout.y; }} style={styles.chartPanel}>
+      <View style={[styles.chartHeader, compact && styles.chartHeaderCompact]}>
+        <View style={styles.chartHeading}>
+          <View style={styles.sectionTitleRow}>
+            <LineChart color={colors.brand} size={18} />
+            <Text style={styles.sectionTitle}>Tracked history</Text>
+            {history && history.signal !== 'regular' ? (
+              <View style={styles.signal}>
+                <AlertTriangle color={colors.warning} size={13} />
+                <Text style={styles.signalText}>
+                  {history.signal === 'volatile' ? 'High volatility' : 'Limited history'}
+                </Text>
+              </View>
+            ) : null}
+          </View>
+          <Text style={styles.chartTitle}>{history?.cardName ?? 'Price history'}</Text>
+          <Text style={styles.chartMeta}>
+            {history
+              ? `${history.setName} / ${history.printing} / ${history.condition}`
+              : 'No condition history is available for this printing.'}
+          </Text>
+        </View>
+        {history ? (
+          <View style={[styles.chartValue, compact && styles.chartValueCompact]}>
+            <Text style={styles.currentPrice}>{formatCurrency(history.endPrice)}</Text>
+            <Text
+              style={[
+                styles.change,
+                {
+                  color:
+                    history.changePercent === null || history.changePercent >= 0
+                      ? colors.positive
+                      : colors.negative,
+                },
+              ]}>
+              {formatPercent(history.changePercent)}
+            </Text>
+          </View>
+        ) : null}
+      </View>
+      {historyQuery.isFetching ? (
+        <View style={styles.chartLoading}>
+          <ActivityIndicator color={colors.brand} />
+        </View>
+      ) : history && history.points.length > 0 ? (
+        <PriceHistoryChart points={history.points} />
+      ) : (
+        <View style={styles.chartLoading}>
+          <Text style={styles.loadingText}>No chartable observations</Text>
+        </View>
+      )}
+    </View>
+  ) : null;
+  const metrics = overview ? (
+    <View style={styles.metrics}>
+      <Metric
+        icon={<WalletCards color={colors.brass} size={18} />}
+        label="Card value"
+        note={`${overview.summary.pricedCardCount}/${overview.summary.cardCount} priced`}
+        value={formatCurrency(overview.summary.currentCardValue)}
+      />
+      <Metric
+        icon={<Eye color={colors.brand} size={18} />}
+        label="Tracked cards"
+        note={`${overview.summary.setCount} set editions`}
+        value={String(overview.summary.cardCount)}
+      />
+      <Metric
+        icon={<ArrowUpRight color={colors.positive} size={18} />}
+        label="Rising"
+        note={periodLabel(period)}
+        value={String(overview.summary.risingItems)}
+      />
+      <Metric
+        icon={<ArrowDownRight color={colors.negative} size={18} />}
+        label="Falling"
+        note={condition}
+        value={String(overview.summary.fallingItems)}
+      />
+    </View>
+  ) : null;
+
   return (
     <Screen
       title="Watchlist"
-      subtitle="Saved printings and set editions, valued against the same condition-specific market."
+      condensed={compact}
+      scrollRef={scroll}
+      subtitle={compact ? undefined : 'Saved printings and set editions, valued against the same condition-specific market.'}
       toolbar={<MarketPeriodControl period={period} onChange={setPeriod} />}>
       <View style={[styles.filterBar, compact && styles.filterBarCompact]}>
         <View style={styles.searchWrap}>
@@ -140,133 +283,9 @@ export default function WatchlistScreen() {
         <EmptyState message="Try another card, set, or edition." title="No matching items" />
       ) : (
         <>
-          <View style={styles.metrics}>
-            <Metric
-              icon={<WalletCards color={colors.brass} size={18} />}
-              label="Card value"
-              note={`${overview.summary.pricedCardCount}/${overview.summary.cardCount} priced`}
-              value={formatCurrency(overview.summary.currentCardValue)}
-            />
-            <Metric
-              icon={<Eye color={colors.brand} size={18} />}
-              label="Tracked cards"
-              note={`${overview.summary.setCount} set editions`}
-              value={String(overview.summary.cardCount)}
-            />
-            <Metric
-              icon={<ArrowUpRight color={colors.positive} size={18} />}
-              label="Rising"
-              note={periodLabel(period)}
-              value={String(overview.summary.risingItems)}
-            />
-            <Metric
-              icon={<ArrowDownRight color={colors.negative} size={18} />}
-              label="Falling"
-              note={condition}
-              value={String(overview.summary.fallingItems)}
-            />
-          </View>
-
-          {cards.length > 0 ? (
-            <View style={styles.chartPanel}>
-              <View style={[styles.chartHeader, compact && styles.chartHeaderCompact]}>
-                <View style={styles.chartHeading}>
-                  <View style={styles.sectionTitleRow}>
-                    <LineChart color={colors.brand} size={18} />
-                    <Text style={styles.sectionTitle}>Tracked history</Text>
-                    {history && history.signal !== 'regular' ? (
-                      <View style={styles.signal}>
-                        <AlertTriangle color={colors.warning} size={13} />
-                        <Text style={styles.signalText}>
-                          {history.signal === 'volatile' ? 'High volatility' : 'Limited history'}
-                        </Text>
-                      </View>
-                    ) : null}
-                  </View>
-                  <Text style={styles.chartTitle}>{history?.cardName ?? 'Price history'}</Text>
-                  <Text style={styles.chartMeta}>
-                    {history
-                      ? `${history.setName} / ${history.printing} / ${history.condition}`
-                      : 'No condition history is available for this printing.'}
-                  </Text>
-                </View>
-                {history ? (
-                  <View style={[styles.chartValue, compact && styles.chartValueCompact]}>
-                    <Text style={styles.currentPrice}>{formatCurrency(history.endPrice)}</Text>
-                    <Text
-                      style={[
-                        styles.change,
-                        {
-                          color:
-                            history.changePercent === null || history.changePercent >= 0
-                              ? colors.positive
-                              : colors.negative,
-                        },
-                      ]}>
-                      {formatPercent(history.changePercent)}
-                    </Text>
-                  </View>
-                ) : null}
-              </View>
-              {historyQuery.isFetching ? (
-                <View style={styles.chartLoading}>
-                  <ActivityIndicator color={colors.brand} />
-                </View>
-              ) : history && history.points.length > 0 ? (
-                <PriceHistoryChart points={history.points} />
-              ) : (
-                <View style={styles.chartLoading}>
-                  <Text style={styles.loadingText}>No chartable observations</Text>
-                </View>
-              )}
-            </View>
-          ) : null}
-
-          {sets.length > 0 ? (
-            <View style={styles.section}>
-              <View style={styles.sectionHeader}>
-                <View style={styles.sectionTitleRow}>
-                  <Layers3 color={colors.brass} size={18} />
-                  <Text style={styles.sectionTitle}>Watched sets</Text>
-                </View>
-                <Text style={styles.sectionNote}>{sets.length} set editions</Text>
-              </View>
-              <View style={styles.rowList}>
-                {sets.map((set) => (
-                  <WatchedSetRow
-                    busy={removal.isPending && removal.variables?.kind === 'set' && removal.variables.itemId === set.itemId}
-                    key={set.itemId}
-                    onRemove={() => removal.mutate({ kind: 'set', itemId: set.itemId })}
-                    set={set}
-                  />
-                ))}
-              </View>
-            </View>
-          ) : null}
-
-          {cards.length > 0 ? (
-            <View style={styles.section}>
-              <View style={styles.sectionHeader}>
-                <View style={styles.sectionTitleRow}>
-                  <Eye color={colors.brass} size={18} />
-                  <Text style={styles.sectionTitle}>Watched cards</Text>
-                </View>
-                <Text style={styles.sectionNote}>{cards.length} exact printings</Text>
-              </View>
-              <View style={styles.rowList}>
-                {cards.map((card) => (
-                  <WatchedCardRow
-                    busy={removal.isPending && removal.variables?.kind === 'card' && removal.variables.itemId === card.itemId}
-                    card={card}
-                    key={card.itemId}
-                    onRemove={() => removal.mutate({ kind: 'card', itemId: card.itemId })}
-                    onSelect={() => card.variantId && setSelectedVariantID(card.variantId)}
-                    selected={card.variantId !== null && card.variantId === activeVariantID}
-                  />
-                ))}
-              </View>
-            </View>
-          ) : null}
+          {compact ? watchedItems : metrics}
+          {trackedChart}
+          {compact ? metrics : watchedItems}
         </>
       )}
     </Screen>

@@ -125,7 +125,7 @@ export function buildMarketSetMovementGroups(
         changePercent: 0,
         edition: movementEdition,
         endValue: 0,
-        expectedPrintingCount: movement.variantCount,
+        expectedPrintingCount: movement.expectedPrintingCount ?? movement.variantCount,
         hasMovement: false,
         key,
         queryEdition: view?.edition ?? movement.edition,
@@ -133,6 +133,7 @@ export function buildMarketSetMovementGroups(
         setName: catalogGroup?.label ?? movement.setName,
         startValue: 0,
         variantCount: 0,
+        carriedForwardCopies: movement.carriedForwardCopies === undefined ? undefined : 0,
         view,
       };
       baskets.set(key, basket);
@@ -142,7 +143,10 @@ export function buildMarketSetMovementGroups(
     basket.startValue += movement.startValue;
     basket.endValue += movement.endValue;
     basket.variantCount += movement.variantCount;
-    basket.hasMovement = true;
+    if (movement.carriedForwardCopies !== undefined) {
+      basket.carriedForwardCopies = (basket.carriedForwardCopies ?? 0) + movement.carriedForwardCopies;
+    }
+    basket.hasMovement ||= movement.variantCount > 0;
     basket.logoUrl ??= movement.logoUrl;
     basket.symbolUrl ??= movement.symbolUrl;
   }

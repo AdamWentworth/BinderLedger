@@ -4,10 +4,12 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -62,6 +64,14 @@ type MovementFilter struct {
 	Offset    int
 }
 
+const AllConditions = "all"
+
+var rawConditions = []string{"Near Mint", "Lightly Played", "Moderately Played", "Heavily Played", "Damaged"}
+
+func IsRawCondition(condition string) bool {
+	return slices.Contains(rawConditions, condition)
+}
+
 type Summary struct {
 	AsOf                string  `json:"asOf"`
 	EvaluatedVariants   int     `json:"evaluatedVariants"`
@@ -84,6 +94,8 @@ type Mover struct {
 	ImageURL         *string `json:"imageUrl"`
 	Edition          string  `json:"edition"`
 	Printing         string  `json:"printing"`
+	finish           string
+	language         string
 	Condition        string  `json:"condition"`
 	StartPrice       float64 `json:"startPrice"`
 	EndPrice         float64 `json:"endPrice"`
@@ -212,13 +224,20 @@ func (repository *Repository) Overview(ctx context.Context, filter OverviewFilte
 	} else {
 		filter.Rank = "amount"
 	}
+	conditions := movementConditions(filter.Condition)
+	allConditions := filter.Condition == AllConditions
+	tx, err := repository.db.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return Overview{}, fmt.Errorf("begin market overview: %w", err)
+	}
+	defer tx.Rollback(ctx)
 
 	var asOf *time.Time
-	if err := repository.db.QueryRow(ctx, `
+	if err := tx.QueryRow(ctx, `
 		SELECT max(as_of)
 		FROM market_snapshot_status
-		WHERE condition = $1
-	`, filter.Condition).Scan(&asOf); err != nil {
+		WHERE condition = ANY($1::text[])
+	`, conditions).Scan(&asOf); err != nil {
 		return Overview{}, fmt.Errorf("query market date: %w", err)
 	}
 
@@ -235,7 +254,7 @@ func (repository *Repository) Overview(ctx context.Context, filter OverviewFilte
 	}
 	overview.Summary.AsOf = asOf.Format(time.DateOnly)
 
-	rows, err := repository.db.Query(ctx, `
+	rows, err := tx.Query(ctx, `
 		SELECT
 			v.id,
 			c.id,
@@ -251,6 +270,8 @@ func (repository *Repository) Overview(ctx context.Context, filter OverviewFilte
 			),
 			v.edition,
 			v.printing,
+			v.finish,
+			v.language,
 			movement.condition,
 			movement.start_date,
 			movement.start_price::double precision,
@@ -265,7 +286,8 @@ func (repository *Repository) Overview(ctx context.Context, filter OverviewFilte
 		JOIN catalog_cards c ON c.id = v.card_id
 		JOIN catalog_sets s ON s.id = c.set_id
 		WHERE movement.period = $1
-		  AND movement.condition = $2
+		  AND movement.condition = ANY($2::text[])
+		  AND (NOT $5 OR (movement.as_of = $6 AND ($1 <> '1d' OR movement.end_date = $6)))
 		  AND (
 			$3 = ''
 			OR movement.set_id = $3
@@ -278,7 +300,7 @@ func (repository *Repository) Overview(ctx context.Context, filter OverviewFilte
 			)
 		  )
 		  AND ($4 = '' OR v.edition = $4)
-	`, filter.Period.Key, filter.Condition, filter.SetID, filter.Edition)
+	`, filter.Period.Key, conditions, filter.SetID, filter.Edition, allConditions, asOf)
 	if err != nil {
 		return Overview{}, fmt.Errorf("query market movement: %w", err)
 	}
@@ -301,6 +323,8 @@ func (repository *Repository) Overview(ctx context.Context, filter OverviewFilte
 			&mover.ImageURL,
 			&mover.Edition,
 			&mover.Printing,
+			&mover.finish,
+			&mover.language,
 			&mover.Condition,
 			&startDate,
 			&mover.StartPrice,
@@ -320,14 +344,21 @@ func (repository *Repository) Overview(ctx context.Context, filter OverviewFilte
 	if err := rows.Err(); err != nil {
 		return Overview{}, fmt.Errorf("read market movement: %w", err)
 	}
+	if err := tx.Commit(ctx); err != nil {
+		return Overview{}, fmt.Errorf("finish market overview: %w", err)
+	}
 
 	setAssignments, err := repository.setMovementAssignments(ctx, filter.SetID)
 	if err != nil {
 		return Overview{}, err
 	}
-	overview.Summary = summarize(asOf.Format(time.DateOnly), movers)
+	comparisons := movers
+	if allConditions {
+		comparisons = averageConditions(movers)
+	}
+	overview.Summary = summarize(asOf.Format(time.DateOnly), comparisons)
 	overview.Sets = summarizeSets(
-		movers,
+		comparisons,
 		setAssignments,
 		filter.SetID,
 		filter.Edition,
@@ -360,6 +391,50 @@ func (repository *Repository) Overview(ctx context.Context, filter OverviewFilte
 	return overview, nil
 }
 
+func movementConditions(condition string) []string {
+	if condition == AllConditions {
+		return rawConditions
+	}
+	return []string{condition}
+}
+
+func averageConditions(movers []Mover) []Mover {
+	type printingKey struct{ card, edition, finish, language string }
+	byPrinting := make(map[printingKey]map[string]Mover)
+	for _, mover := range movers {
+		key := printingKey{mover.CardID, mover.Edition, mover.finish, mover.language}
+		if byPrinting[key] == nil {
+			byPrinting[key] = make(map[string]Mover)
+		}
+		previous, ok := byPrinting[key][mover.Condition]
+		if !ok || mover.EndDate > previous.EndDate || mover.EndDate == previous.EndDate && mover.VariantID < previous.VariantID {
+			byPrinting[key][mover.Condition] = mover
+		}
+	}
+	averages := make([]Mover, 0, len(byPrinting))
+	for _, quotes := range byPrinting {
+		var average Mover
+		for _, condition := range rawConditions {
+			if mover, ok := quotes[condition]; ok {
+				average.CardID, average.Edition = mover.CardID, mover.Edition
+				average.SetID, average.SetName = mover.SetID, mover.SetName
+				average.SetLogoURL, average.SetSymbolURL = mover.SetLogoURL, mover.SetSymbolURL
+				average.StartPrice += mover.StartPrice
+				average.EndPrice += mover.EndPrice
+				average.ChangeAmount += mover.ChangeAmount
+				average.ChangePercent += mover.ChangePercent
+			}
+		}
+		count := float64(len(quotes))
+		average.StartPrice /= count
+		average.EndPrice /= count
+		average.ChangeAmount = roundMoney(average.ChangeAmount / count)
+		average.ChangePercent = roundPercent(average.ChangePercent / count)
+		averages = append(averages, average)
+	}
+	return averages
+}
+
 func (repository *Repository) Movements(ctx context.Context, filter MovementFilter) (MovementPage, error) {
 	filter.SetID = strings.TrimSpace(filter.SetID)
 	filter.Edition = strings.TrimSpace(filter.Edition)
@@ -374,6 +449,7 @@ func (repository *Repository) Movements(ctx context.Context, filter MovementFilt
 	} else {
 		filter.Rank = "amount"
 	}
+	conditions := movementConditions(filter.Condition)
 
 	page := MovementPage{
 		Period:    filter.Period.Key,
@@ -416,7 +492,10 @@ func (repository *Repository) Movements(ctx context.Context, filter MovementFilt
 		JOIN catalog_cards c ON c.id = v.card_id
 		JOIN catalog_sets s ON s.id = c.set_id
 		WHERE movement.period = $1
-		  AND movement.condition = $2
+		  AND movement.condition = ANY($2::text[])
+		  AND (NOT $10 OR movement.end_date = (
+			SELECT max(as_of) FROM market_snapshot_status WHERE condition = ANY($2::text[])
+		  ))
 		  AND (
 			$3 = ''
 			OR movement.set_id = $3
@@ -456,7 +535,8 @@ func (repository *Repository) Movements(ctx context.Context, filter MovementFilt
 			c.name,
 			v.id
 		LIMIT $8 OFFSET $9
-	`, filter.Period.Key, filter.Condition, filter.SetID, filter.Edition, filter.Query, filter.Direction, filter.Rank, filter.Limit, filter.Offset)
+	`, filter.Period.Key, conditions, filter.SetID, filter.Edition, filter.Query, filter.Direction, filter.Rank, filter.Limit, filter.Offset,
+		filter.Condition == AllConditions && filter.Period.Days == 1)
 	if err != nil {
 		return MovementPage{}, fmt.Errorf("query market movements: %w", err)
 	}

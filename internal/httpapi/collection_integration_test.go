@@ -22,6 +22,8 @@ func exerciseCollectionEditing(t *testing.T, pool *pgxpool.Pool, handler http.Ha
 	digest := fmt.Sprintf("%064x", rand.Text())
 	source := fixture + "-source"
 	destination := fixture + "-destination"
+	renamed := fixture + "-renamed"
+	newFolder := fixture + "-new"
 	productID := time.Now().UnixNano()
 	const symbol = "/api/catalog/images/test-set-symbol.png"
 	t.Cleanup(func() {
@@ -29,6 +31,8 @@ func exerciseCollectionEditing(t *testing.T, pool *pgxpool.Pool, handler http.Ha
 			{`DELETE FROM collection_imports WHERE digest = $1`, digest},
 			{`DELETE FROM collection_folders WHERE name = $1`, source},
 			{`DELETE FROM collection_folders WHERE name = $1`, destination},
+			{`DELETE FROM collection_folders WHERE name = $1`, renamed},
+			{`DELETE FROM collection_folders WHERE name = $1`, newFolder},
 			{`DELETE FROM catalog_sets WHERE id = $1`, fixture},
 			{`DELETE FROM catalog_valuation_references WHERE id LIKE $1`, fixture + "-grade-%"},
 		} {
@@ -167,5 +171,134 @@ func exerciseCollectionEditing(t *testing.T, pool *pgxpool.Pool, handler http.Ha
 	graded = readGradedEntry()
 	if graded.UnitPrice == nil || *graded.UnitPrice != 42 || graded.PriceDate == nil || *graded.PriceDate != "2025-01-20" {
 		t.Errorf("graded card should use the benchmark for its exact grading company and grade: %#v", graded)
+	}
+
+	foldersPath := "/api/collection/folders"
+	renamePath := fmt.Sprintf("%s/%d", foldersPath, folderID)
+	call(http.MethodPost, foldersPath, `{"name":"   "}`, http.StatusUnprocessableEntity)
+	call(http.MethodPost, foldersPath, fmt.Sprintf(`{"name":%q}`, destination), http.StatusConflict)
+	created := call(http.MethodPost, foldersPath, fmt.Sprintf(`{"name":%q}`, "  "+newFolder+"  "), http.StatusCreated)
+	var target collection.Folder
+	if err := json.Unmarshal(created.Body.Bytes(), &target); err != nil || target.ID <= 0 || target.Name != newFolder {
+		t.Fatalf("unexpected created folder: %#v, %v", target, err)
+	}
+	seed(`UPDATE collection_folders SET sort_position = 3 WHERE id = $1`, folderID)
+	call(http.MethodPatch, renamePath+"/cover", fmt.Sprintf(`{"entryId":%d}`, entryID), http.StatusNoContent)
+	call(http.MethodPatch, renamePath, fmt.Sprintf(`{"name":%q}`, newFolder), http.StatusConflict)
+	call(http.MethodPatch, renamePath, fmt.Sprintf(`{"name":%q}`, renamed), http.StatusNoContent)
+	var folderName, entryFolder string
+	var coverID *int64
+	var position int
+	if err := pool.QueryRow(ctx, `SELECT folder.name, entry.folder, folder.cover_entry_id, folder.sort_position
+		FROM collection_folders folder CROSS JOIN collection_entries entry WHERE folder.id = $1 AND entry.id = $2`,
+		folderID, entryID).Scan(&folderName, &entryFolder, &coverID, &position); err != nil ||
+		folderName != renamed || entryFolder != renamed || coverID == nil || *coverID != entryID || position != 3 {
+		t.Fatalf("folder rename lost the card, cover, or order: %q %q %v %d, %v", folderName, entryFolder, coverID, position, err)
+	}
+
+	call(http.MethodPatch, path+"/condition", `{"condition":"Near Mint"}`, http.StatusUnprocessableEntity)
+	seed(`INSERT INTO collection_entries
+		(import_digest, source_row, folder, quantity, card_id, set_id, edition, finish, language, condition_label, market_condition, purchase_amount)
+		VALUES ($1, 3, $2, 2, $3, $3, 'Unlimited', 'Holofoil', 'English', 'Near Mint', 'Near Mint', 5.25)`,
+		digest, source, fixture)
+	var secondID int64
+	if err := pool.QueryRow(ctx, `SELECT id FROM collection_entries WHERE import_digest = $1 AND source_row = 3`,
+		digest).Scan(&secondID); err != nil {
+		t.Fatal(err)
+	}
+	secondPath := fmt.Sprintf("/api/collection/entries/%d/condition", secondID)
+	call(http.MethodPatch, secondPath, `{"condition":"Excellent"}`, http.StatusUnprocessableEntity)
+	call(http.MethodPatch, secondPath, `{"condition":"Lightly Played"}`, http.StatusNoContent)
+
+	movePath := "/api/collection/entries/move"
+	call(http.MethodPost, movePath, fmt.Sprintf(`{"entryIds":[%d,9223372036854775807],"folderId":%d}`,
+		entryID, target.ID), http.StatusConflict)
+	if unchanged := readGradedEntry(); unchanged.Folder != renamed {
+		t.Fatal("a partially invalid bulk move changed a card")
+	}
+	move := fmt.Sprintf(`{"entryIds":[%d,%d],"folderId":%d}`, entryID, secondID, target.ID)
+	call(http.MethodPost, movePath, move, http.StatusNoContent)
+	call(http.MethodPost, movePath, move, http.StatusNoContent)
+	if moved := readGradedEntry(); moved.Folder != target.Name || moved.Quantity != 3 ||
+		moved.UnitPrice == nil || *moved.UnitPrice != 42 {
+		t.Fatalf("bulk move changed the graded card: %#v", moved)
+	}
+	var conditionLabel, condition, amount string
+	var quantity int
+	if err := pool.QueryRow(ctx, `SELECT folder, quantity, condition_label, market_condition, purchase_amount::text
+		FROM collection_entries WHERE id = $1`, secondID).
+		Scan(&entryFolder, &quantity, &conditionLabel, &condition, &amount); err != nil ||
+		entryFolder != target.Name || quantity != 2 || conditionLabel != "Lightly Played" ||
+		condition != conditionLabel || amount != "5.25" {
+		t.Fatalf("quick changes affected unrelated card fields: %q %d %q %q %q, %v",
+			entryFolder, quantity, conditionLabel, condition, amount, err)
+	}
+	if err := pool.QueryRow(ctx, `SELECT cover_entry_id FROM collection_folders WHERE id = $1`, folderID).
+		Scan(&coverID); err != nil || coverID != nil {
+		t.Fatalf("bulk move did not clear the old cover: %v, %v", coverID, err)
+	}
+
+	t.Cleanup(func() {
+		_, err := pool.Exec(ctx, `DELETE FROM collection_imports WHERE digest IN (
+			SELECT import_digest FROM collection_entries WHERE card_id = $1 AND import_digest <> $2
+		)`, fixture, digest)
+		if err != nil {
+			t.Errorf("clean added cards: %v", err)
+		}
+	})
+	const addPath = "/api/collection/entries"
+	addition := func(requestID, setID, finish, metadata string) string {
+		return fmt.Sprintf(`{"requestId":%q,"cardId":%q,"setId":%q,"folderId":%d,"quantity":2,
+			"printing":{"edition":"Unlimited","finish":%q,"language":"English"},%s}`,
+			requestID, fixture, setID, target.ID, finish, metadata)
+	}
+	createdID := func(body string) int64 {
+		t.Helper()
+		response := call(http.MethodPost, addPath, body, http.StatusCreated)
+		var created struct {
+			ID int64 `json:"id"`
+		}
+		if err := json.Unmarshal(response.Body.Bytes(), &created); err != nil || created.ID <= 0 {
+			t.Fatalf("unexpected add response: %s, %v", response.Body.String(), err)
+		}
+		return created.ID
+	}
+	rawRequestID := fixture + "-manual-raw"
+	rawFields := `"condition":"Lightly Played","purchaseAmount":"3.75","purchasedOn":"2025-03-01"`
+	call(http.MethodPost, addPath, addition(rawRequestID, fixture+"-wrong-set", "Holofoil", rawFields), http.StatusUnprocessableEntity)
+	call(http.MethodPost, addPath, addition(rawRequestID, fixture, "Wrong finish", rawFields), http.StatusUnprocessableEntity)
+	raw := addition(rawRequestID, fixture, "Holofoil", rawFields)
+	rawID := createdID(raw)
+	if duplicate := createdID(raw); duplicate != rawID {
+		t.Fatalf("retry created a different entry: %d then %d", rawID, duplicate)
+	}
+	gradedRequestID := fixture + "-manual-graded"
+	call(http.MethodPost, addPath, addition(gradedRequestID, fixture, "Reverse Holofoil",
+		`"condition":"Near Mint","grader":"psa","grade":"9"`), http.StatusUnprocessableEntity)
+	gradedID := createdID(addition(gradedRequestID, fixture, "Reverse Holofoil", `"grader":"psa","grade":"9"`))
+	if !strings.Contains(call(http.MethodGet, fmt.Sprintf("/api/collection/entries/%d/pricing", gradedID), "", http.StatusOK).Body.String(), fixture) {
+		t.Fatal("the added card's exact printing could not be loaded")
+	}
+
+	response = call(http.MethodGet, "/api/collection", "", http.StatusOK)
+	if err := json.Unmarshal(response.Body.Bytes(), &overview); err != nil {
+		t.Fatal(err)
+	}
+	added := make(map[int64]collection.Entry)
+	for _, entry := range overview.Entries {
+		if entry.ID == rawID || entry.ID == gradedID {
+			added[entry.ID] = entry
+		}
+	}
+	rawEntry, gradedEntry := added[rawID], added[gradedID]
+	if len(added) != 2 || rawEntry.Folder != target.Name || rawEntry.Quantity != 2 ||
+		rawEntry.Condition == nil || *rawEntry.Condition != "Lightly Played" ||
+		rawEntry.PurchaseAmount == nil || *rawEntry.PurchaseAmount != "3.75" ||
+		rawEntry.PurchasedOn == nil || *rawEntry.PurchasedOn != "2025-03-01" {
+		t.Errorf("unexpected raw acquisition: %#v", rawEntry)
+	}
+	if gradedEntry.Grader == nil || *gradedEntry.Grader != "PSA" || gradedEntry.Grade == nil || *gradedEntry.Grade != "9" ||
+		gradedEntry.Condition != nil || gradedEntry.PurchaseAmount != nil || gradedEntry.UnitPrice == nil || *gradedEntry.UnitPrice != 42 {
+		t.Errorf("unexpected graded acquisition: %#v", gradedEntry)
 	}
 }

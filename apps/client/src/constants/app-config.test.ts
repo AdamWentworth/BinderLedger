@@ -15,7 +15,7 @@ type AppConfig = {
       adaptiveIcon: { backgroundColor: string; foregroundImage: string };
     };
     runtimeVersion: { policy: string };
-    updates: { url: string };
+    updates: { url: string; requestHeaders: Record<string, string> };
     web: { favicon: string };
     plugins: ExpoPlugin[];
   };
@@ -64,6 +64,7 @@ describe('Expo branding configuration', () => {
     expect(config.expo.updates.url).toBe(
       'https://u.expo.dev/45908809-1cea-47e6-bd90-3a0a94a23f7e',
     );
+    expect(config.expo.updates.requestHeaders['expo-channel-name']).toBe(builds.build.preview.channel);
     expect(builds.build.preview).toEqual({
       android: { buildType: 'apk' },
       channel: 'preview',

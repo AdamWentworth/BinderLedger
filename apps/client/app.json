@@ -78,7 +78,10 @@
     },
     "owner": "adamwentworth",
     "updates": {
-      "url": "https://u.expo.dev/45908809-1cea-47e6-bd90-3a0a94a23f7e"
+      "url": "https://u.expo.dev/45908809-1cea-47e6-bd90-3a0a94a23f7e",
+      "requestHeaders": {
+        "expo-channel-name": "preview"
+      }
     },
     "runtimeVersion": {
       "policy": "fingerprint"

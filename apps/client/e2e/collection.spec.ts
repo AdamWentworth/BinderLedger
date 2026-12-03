@@ -272,6 +272,86 @@ test('slides full card images in filtered gallery order and opens the active car
   await expect(viewer).toHaveCount(0);
 });
 
+test('keeps the viewer and pricing layout steady while the next card loads', async ({ page }) => {
+  const entries: CollectionEntry[] = [
+    { ...common, id: 1, cardId: 'pikachu', cardName: 'Pikachu', folder: 'Binder', quantity: 1, unitPrice: 30 },
+    {
+      ...common, id: 2, cardId: 'gengar', cardName: 'Gengar', setName: 'EX Legend Maker Special Collection',
+      folder: 'Binder', quantity: 1, unitPrice: 20,
+    },
+  ];
+  await page.route('**/api/collection', (route) => route.fulfill({ json: {
+    folders: [{ id: 1, name: 'Binder', coverUrl: null, coverEntryId: null }], entries,
+  } }));
+  await page.route('**/api/collection/value-movements?*', (route) => route.fulfill({ json: null }));
+  const releasePricing = Promise.withResolvers<void>();
+  const releaseHistory = Promise.withResolvers<void>();
+  let nextPricingRequests = 0;
+  await page.route('**/api/collection/entries/*/pricing', async (route) => {
+    const id = Number(new URL(route.request().url()).pathname.split('/').at(-2));
+    const entry = entries.find((card) => card.id === id)!;
+    if (id === 2) {
+      nextPricingRequests++;
+      await releasePricing.promise;
+    }
+    const variant = `${entry.cardId}-nm`;
+    return route.fulfill({ json: {
+      ...entry, id: variant, name: entry.cardName, rarity: 'Rare Holo', selectedVariantId: variant,
+      priceQuality: { status: 'current', asOf: null, reason: null },
+      variants: [{ id: variant, condition: 'Near Mint', currentPrice: id === 1 ? 31.25 : 22.50, sourceProvider: 'JustTCG' }],
+      valuationReferences: [],
+    } });
+  });
+  await page.route('**/api/market/variants/*/history?*', async (route) => {
+    const next = route.request().url().includes('/gengar-nm/');
+    if (next) await releaseHistory.promise;
+    const end = next ? 22.50 : 31.25;
+    return route.fulfill({ json: {
+      signal: 'regular', endPrice: end, changeAmount: 1, changePercent: 3,
+      points: [{ date: '2026-12-01', price: end - 1 }, { date: '2026-12-02', price: end }],
+    } });
+  });
+
+  const touch = await page.context().newCDPSession(page);
+  await page.goto('/collection?folder=1');
+  await page.getByRole('button', { name: /^Pikachu, / }).tap();
+  const dialog = page.getByRole('dialog');
+  const viewer = page.getByTestId('collection-card-viewer');
+  const row = dialog.getByRole('button', { name: /Near Mint price history/ });
+  const conditionsTab = dialog.getByRole('tab', { name: 'Conditions' });
+  const history = dialog.getByText('Market history', { exact: true });
+  const chart = dialog.getByLabel('Price chart with 2 daily observations');
+  try {
+    await expect(row).toContainText('$31.25');
+    await expect(chart).toBeVisible();
+    await expect.poll(() => nextPricingRequests).toBe(1);
+    const stage = (await viewer.boundingBox())!;
+    const tabsY = (await conditionsTab.boundingBox())!.y;
+    const historyY = (await history.boundingBox())!.y;
+    const center = { x: stage.x + stage.width / 2, y: stage.y + stage.height / 2 };
+    await touchDrag(touch, center, { ...center, x: center.x - 125 });
+    await expect(dialog.getByRole('heading', { name: 'Gengar' })).toBeVisible();
+    await expect(dialog.getByRole('button', { name: 'Near Mint price loading' })).toBeDisabled();
+    await expect(dialog.getByText('$31.25', { exact: true })).toHaveCount(0);
+    expect((await conditionsTab.boundingBox())!.y).toBeCloseTo(tabsY, 0);
+    expect((await history.boundingBox())!.y).toBeCloseTo(historyY, 0);
+
+    releasePricing.resolve();
+    await expect(row).toContainText('$22.50');
+    await expect(dialog.getByLabel('Loading market history')).toBeVisible();
+    expect((await viewer.boundingBox())!.y).toBeCloseTo(stage.y, 0);
+    expect((await conditionsTab.boundingBox())!.y).toBeCloseTo(tabsY, 0);
+    expect((await history.boundingBox())!.y).toBeCloseTo(historyY, 0);
+    expect(nextPricingRequests).toBe(1);
+    releaseHistory.resolve();
+    await expect(chart).toBeVisible();
+    expect((await viewer.boundingBox())!.y).toBeCloseTo(stage.y, 0);
+  } finally {
+    releasePricing.resolve();
+    releaseHistory.resolve();
+  }
+});
+
 test('opens a shared gallery and scopes its controls to the selected folder', async ({ page }) => {
   const overview = {
     folders: [

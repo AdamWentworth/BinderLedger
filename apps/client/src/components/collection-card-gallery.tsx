@@ -104,6 +104,7 @@ export function CollectionCardGallery({
     .sort(sortEntries[sort]), [entries, condition, search, sort]);
   const copies = visible.reduce((sum, entry) => sum + entry.quantity, 0);
   const selected = typeof dialog === 'number' ? entries.find((entry) => entry.id === dialog) : undefined;
+  const selectedIndex = selected ? visible.findIndex((entry) => entry.id === selected.id) : -1;
   const selectedEntries = selection ? entries.filter((entry) => selection.has(entry.id)) : [];
   const selectedCopies = selectedEntries.reduce((sum, entry) => sum + entry.quantity, 0);
   const hiddenCopies = selection
@@ -289,6 +290,16 @@ export function CollectionCardGallery({
       {selected ? (
         <OwnedCardDetailModal
           entry={selected}
+          navigation={{
+            previous: selectedIndex > 0 ? visible[selectedIndex - 1] : undefined,
+            next: selectedIndex >= 0 ? visible[selectedIndex + 1] : undefined,
+            index: selectedIndex,
+            total: visible.length,
+            onSelect: (id) => {
+              setNotice('');
+              setDialog((current) => current === selected.id ? id : current);
+            },
+          }}
           onEdit={() => setEditing(true)}
           onClose={closeDialog}
           editor={editing ? (

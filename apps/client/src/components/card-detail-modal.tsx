@@ -25,9 +25,11 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { CollectionAddPanel } from '@/components/collection-add-panel';
+import { CollectionCardViewer, type CollectionCardNavigation } from '@/components/collection-card-viewer';
 import { MarketMovementValue } from '@/components/market-movement-value';
 import { MarketPeriodControl } from '@/components/market-period-control';
 import { PriceHistoryChart } from '@/components/price-history-chart';
@@ -69,6 +71,7 @@ type OwnedCardDetail = {
   editor?: ReactNode;
   onEdit?: () => void;
   initialPeriod?: MarketPeriod;
+  navigation?: CollectionCardNavigation;
   onClose: () => void;
 };
 
@@ -100,7 +103,6 @@ export function OwnedCardDetailModal({ entry, ...owned }: OwnedCardDetail) {
 
   return (
     <CardDetailContent
-      key={entry.id}
       listing={listing}
       onClose={owned.onClose}
       owned={{
@@ -122,9 +124,19 @@ type CardDetailContentProps = {
 
 type PriceView = 'conditions' | 'graded';
 
-function CardDetailContent({ listing, onClose, allowCollectionAdd = false, initialPeriod, owned }: CardDetailContentProps) {
+function CardDetailContent(props: CardDetailContentProps) {
   const { width } = useWindowDimensions();
   const compact = width < 680;
+  return (
+    <Modal animationType={compact ? 'none' : 'fade'} onRequestClose={props.onClose} transparent visible>
+      <CardDetailPanel key={props.owned?.entry.id ?? props.listing.id} {...props} compact={compact} />
+    </Modal>
+  );
+}
+
+function CardDetailPanel({
+  listing, onClose, allowCollectionAdd = false, initialPeriod, owned, compact,
+}: CardDetailContentProps & { compact: boolean }) {
   const initialVariant =
     listing.variants.find(
       (variant) => variant.id === listing.selectedVariantId && variant.currentPrice !== null,
@@ -143,6 +155,9 @@ function CardDetailContent({ listing, onClose, allowCollectionAdd = false, initi
     listing.variants.find((variant) => variant.condition === condition) ?? { id: condition, condition, currentPrice: null },
   ) : listing.variants;
   const image = owned?.entry.imageUrl ?? listing.imageUrl ?? owned?.entry.artworkUrl ?? null;
+  const viewer = owned?.navigation ? (
+    <CollectionCardViewer entry={owned.entry} catalogImage={listing.imageUrl} navigation={owned.navigation} compact={compact} />
+  ) : null;
   const ungradedReference = listing.valuationReferences.find(
     (reference) => reference.kind === 'ungraded' && reference.isPrimary,
   );
@@ -187,7 +202,7 @@ function CardDetailContent({ listing, onClose, allowCollectionAdd = false, initi
   };
 
   return (
-    <Modal animationType={compact ? 'none' : 'fade'} onRequestClose={onClose} transparent visible>
+    <GestureHandlerRootView>
       <SafeAreaView style={[styles.overlay, compact && styles.overlayCompact]}>
         <View style={[styles.dialog, compact && styles.dialogCompact]}>
           <View style={styles.modalHeader}>
@@ -219,7 +234,7 @@ function CardDetailContent({ listing, onClose, allowCollectionAdd = false, initi
 
           <ScrollView
             key={owned?.editor ? 'edit' : adding ? 'add' : 'details'}
-            contentContainerStyle={styles.modalBody}
+            contentContainerStyle={[styles.modalBody, compact && viewer && styles.modalBodyWithViewer]}
             keyboardShouldPersistTaps="handled"
             ref={scrollViewRef}>
             {owned?.editor ?? (adding ? (
@@ -233,6 +248,7 @@ function CardDetailContent({ listing, onClose, allowCollectionAdd = false, initi
               />
             ) : (
               <>
+                {compact ? viewer : null}
                 {owned?.summary}
                 {allowCollectionAdd ? (
                   <View style={styles.collectionActions}>
@@ -275,19 +291,22 @@ function CardDetailContent({ listing, onClose, allowCollectionAdd = false, initi
                 ) : null}
 
                 <View style={[styles.cardOverview, compact && styles.cardOverviewCompact]}>
-                  <View style={[
-                    styles.detailImageFrame,
-                    compact && styles.detailImageFrameCompact,
-                    owned && compact && styles.detailImageFrameOwnedCompact,
-                  ]}>
-                    {image ? (
-                      <Image
-                        contentFit="contain"
-                        source={resolveImageURL(image)}
-                        style={styles.detailImage}
-                      />
-                    ) : null}
-                  </View>
+                  {!compact ? viewer : null}
+                  {!viewer ? (
+                    <View style={[
+                      styles.detailImageFrame,
+                      compact && styles.detailImageFrameCompact,
+                      owned && compact && styles.detailImageFrameOwnedCompact,
+                    ]}>
+                      {image ? (
+                        <Image
+                          contentFit="contain"
+                          source={resolveImageURL(image)}
+                          style={styles.detailImage}
+                        />
+                      ) : null}
+                    </View>
+                  ) : null}
 
                   <View style={styles.variantGroups}>
                     <View style={styles.variantGroup}>
@@ -500,7 +519,7 @@ function CardDetailContent({ listing, onClose, allowCollectionAdd = false, initi
           </ScrollView>
         </View>
       </SafeAreaView>
-    </Modal>
+    </GestureHandlerRootView>
   );
 }
 
@@ -604,6 +623,7 @@ const styles = StyleSheet.create({
     gap: spacing.lg,
     padding: spacing.lg,
   },
+  modalBodyWithViewer: { gap: spacing.md, padding: spacing.md },
   pricingStatus: { alignItems: 'center', flexDirection: 'row', gap: spacing.sm },
   qualityNotice: {
     alignItems: 'flex-start',

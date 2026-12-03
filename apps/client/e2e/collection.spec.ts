@@ -190,7 +190,7 @@ test('keeps folder navigation visible while mobile gallery controls scroll away'
   await expect(value).toBeInViewport();
 });
 
-test('swipes full card images in filtered gallery order and opens the active card editor', async ({ page }) => {
+test('slides full card images in filtered gallery order and opens the active card editor', async ({ page }) => {
   const names = ['Venusaur', 'Charizard', 'Blastoise', 'Pikachu', 'Dark Charizard'];
   const entries = names.map((name, index) => ({
     ...common, id: index + 1, cardId: `card-${index + 1}`, cardName: name,
@@ -212,6 +212,7 @@ test('swipes full card images in filtered gallery order and opens the active car
     path: 'assets/images/binderledger-mark-header.png',
   }));
 
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
   const touch = await page.context().newCDPSession(page);
   await page.goto('/collection?folder=1');
   await page.getByRole('button', { name: 'Sort cards' }).tap();
@@ -224,18 +225,39 @@ test('swipes full card images in filtered gallery order and opens the active car
   await expect(current).toBeVisible();
   await expect(page.getByText('2 of 3', { exact: true })).toBeVisible();
   await expect(viewer.getByAltText('Charizard card image')).toHaveAttribute('src', /\/api\/catalog\/images\/viewer-2\.png$/);
+  const originalStage = await viewer.elementHandle();
   const bounds = (await viewer.boundingBox())!;
   expect(bounds.height).toBeGreaterThan(350);
   const center = { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 };
   await touchDrag(touch, center, { ...center, x: center.x - 125 });
 
   await expect(page.getByRole('heading', { name: 'Venusaur', exact: true })).toBeVisible();
-  await expect(viewer.getByAltText('Venusaur card image')).toHaveAttribute('src', /\/api\/catalog\/images\/viewer-1\.png$/);
+  const activeImage = viewer.getByAltText('Venusaur card image');
+  await expect(activeImage).toHaveAttribute('src', /\/api\/catalog\/images\/viewer-1\.png$/);
+  const landed = (await activeImage.boundingBox())!;
+  expect(landed.x + landed.width / 2).toBeCloseTo(center.x, 0);
+  expect(await originalStage!.evaluate((element) => element.isConnected)).toBe(true);
   await expect(page.getByText('Binder · 1 owned', { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Next card' })).toBeDisabled();
   await touchDrag(touch, center, { ...center, x: center.x + 125 });
   await expect(current).toBeVisible();
-  await page.getByRole('button', { name: 'Previous card' }).click();
+  const [didSlideRight] = await Promise.all([
+    viewer.getByAltText('Charizard card image').evaluate((image) => {
+      const start = image.getBoundingClientRect();
+      const deadline = performance.now() + 2000;
+      return new Promise<boolean>((resolve) => {
+        function frame() {
+          const distance = image.getBoundingClientRect().left - start.left;
+          if (distance > 10 && distance < start.width) resolve(true);
+          else if (!image.isConnected || performance.now() > deadline) resolve(false);
+          else requestAnimationFrame(frame);
+        }
+        requestAnimationFrame(frame);
+      });
+    }),
+    page.getByRole('button', { name: 'Previous card' }).click(),
+  ]);
+  expect(didSlideRight).toBe(true);
   await expect(page.getByRole('heading', { name: 'Blastoise', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Previous card' })).toBeDisabled();
   await page.getByRole('button', { name: 'Next card' }).click();

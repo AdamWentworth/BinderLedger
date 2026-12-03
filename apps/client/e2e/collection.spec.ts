@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { type CDPSession, expect, test } from '@playwright/test';
 
 import type { CollectionEntry, CollectionValueMovement } from '../src/lib/api';
 
@@ -20,6 +20,18 @@ const common: Omit<CollectionEntry, 'id' | 'cardId' | 'cardName' | 'folder' | 'q
   purchasedOn: null,
   priceDate: null,
 };
+
+type TouchPoint = { x: number; y: number };
+
+async function touchDrag(touch: CDPSession, from: TouchPoint, to: TouchPoint) {
+  await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [from] });
+  for (let step = 1; step <= 8; step++) {
+    const fraction = step / 8;
+    const point = { x: from.x + (to.x - from.x) * fraction, y: from.y + (to.y - from.y) * fraction };
+    await touch.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [point] });
+  }
+  await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+}
 
 test('scrolls from a folder body and saves a reorder started on its handle', async ({ page }) => {
   const folders = ['Binder', 'Trades', 'Promos', 'Extras', 'Sealed', 'Archive'].map((name, index) => ({
@@ -43,18 +55,9 @@ test('scrolls from a folder body and saves a reorder started on its handle', asy
   await expect(save).toBeDisabled();
   await binder.scrollIntoViewIfNeeded();
 
-  async function drag(from: { x: number; y: number }, endY: number) {
-    await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [from] });
-    for (let step = 1; step <= 8; step++) {
-      const point = { x: from.x, y: from.y + (endY - from.y) * step / 8 };
-      await touch.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [point] });
-    }
-    await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-  }
-
   const body = (await binder.boundingBox())!;
   const bodyPoint = { x: body.x + body.width / 2, y: body.y + body.height / 2 };
-  await drag(bodyPoint, bodyPoint.y - 170);
+  await touchDrag(touch, bodyPoint, { ...bodyPoint, y: bodyPoint.y - 170 });
   await expect.poll(async () => (await binder.boundingBox())!.y).toBeLessThan(body.y - 60);
   await expect(save).toBeDisabled();
 
@@ -62,7 +65,8 @@ test('scrolls from a folder body and saves a reorder started on its handle', asy
   await handle.scrollIntoViewIfNeeded();
   const grip = (await handle.boundingBox())!;
   const target = (await trades.boundingBox())!;
-  await drag({ x: grip.x + grip.width / 2, y: grip.y + grip.height / 2 }, target.y + target.height / 2);
+  const gripPoint = { x: grip.x + grip.width / 2, y: grip.y + grip.height / 2 };
+  await touchDrag(touch, gripPoint, { ...gripPoint, y: target.y + target.height / 2 });
   await expect(save).toBeEnabled();
   const [saved] = await Promise.all([
     page.waitForRequest((request) => request.method() === 'POST' && request.url().endsWith('/folders/order'), { timeout: 5_000 }),
@@ -184,6 +188,66 @@ test('keeps folder navigation visible while mobile gallery controls scroll away'
   await list.evaluate((element) => { element.scrollTop = 0; });
   await expect(search).toBeInViewport();
   await expect(value).toBeInViewport();
+});
+
+test('swipes full card images in filtered gallery order and opens the active card editor', async ({ page }) => {
+  const names = ['Venusaur', 'Charizard', 'Blastoise', 'Pikachu', 'Dark Charizard'];
+  const entries = names.map((name, index) => ({
+    ...common, id: index + 1, cardId: `card-${index + 1}`, cardName: name,
+    imageUrl: `/api/catalog/images/viewer-${index + 1}.png`,
+    folder: index === 3 ? 'Trades' : 'Binder', quantity: index + 1, unitPrice: 100 - index,
+    condition: index === 4 ? 'Lightly Played' : 'Near Mint',
+  }));
+  await page.route('**/api/collection', (route) => route.fulfill({ json: {
+    folders: [
+      { id: 1, name: 'Binder', coverUrl: null, coverEntryId: null },
+      { id: 2, name: 'Trades', coverUrl: null, coverEntryId: null },
+    ],
+    entries,
+  } }));
+  await page.route('**/api/collection/value-movements?*', (route) => route.fulfill({ json: null }));
+  await page.route('**/api/collection/entries/*/pricing', (route) => route.fulfill({ json: null }));
+  await page.route('**/api/collection/entries/*/printings', (route) => route.fulfill({ json: [] }));
+  await page.route('**/api/catalog/images/viewer-*.png', (route) => route.fulfill({
+    path: 'assets/images/binderledger-mark-header.png',
+  }));
+
+  const touch = await page.context().newCDPSession(page);
+  await page.goto('/collection?folder=1');
+  await page.getByRole('button', { name: 'Sort cards' }).tap();
+  await page.getByRole('menuitem', { name: 'Card name' }).tap();
+  await page.getByRole('button', { name: 'Filter by condition' }).tap();
+  await page.getByRole('menuitem', { name: 'Near Mint', exact: true }).tap();
+  await page.getByRole('button', { name: /^Charizard, / }).tap();
+  const viewer = page.getByTestId('collection-card-viewer');
+  const current = page.getByRole('heading', { name: 'Charizard', exact: true });
+  await expect(current).toBeVisible();
+  await expect(page.getByText('2 of 3', { exact: true })).toBeVisible();
+  await expect(viewer.getByAltText('Charizard card image')).toHaveAttribute('src', /\/api\/catalog\/images\/viewer-2\.png$/);
+  const bounds = (await viewer.boundingBox())!;
+  expect(bounds.height).toBeGreaterThan(350);
+  const center = { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 };
+  await touchDrag(touch, center, { ...center, x: center.x - 125 });
+
+  await expect(page.getByRole('heading', { name: 'Venusaur', exact: true })).toBeVisible();
+  await expect(viewer.getByAltText('Venusaur card image')).toHaveAttribute('src', /\/api\/catalog\/images\/viewer-1\.png$/);
+  await expect(page.getByText('Binder · 1 owned', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Next card' })).toBeDisabled();
+  await touchDrag(touch, center, { ...center, x: center.x + 125 });
+  await expect(current).toBeVisible();
+  await page.getByRole('button', { name: 'Previous card' }).click();
+  await expect(page.getByRole('heading', { name: 'Blastoise', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Previous card' })).toBeDisabled();
+  await page.getByRole('button', { name: 'Next card' }).click();
+  await expect(current).toBeVisible();
+  const stage = (await viewer.boundingBox())!;
+  const imagePoint = { x: stage.x + stage.width / 2, y: stage.y + stage.height / 2 };
+  await touchDrag(touch, imagePoint, { ...imagePoint, y: imagePoint.y - 145 });
+  await expect.poll(async () => (await viewer.boundingBox())!.y).toBeLessThan(stage.y - 40);
+  await expect(current).toBeVisible();
+  await page.getByRole('button', { name: 'Edit card' }).click();
+  await expect(page.getByRole('textbox', { name: 'Quantity' })).toHaveValue('2');
+  await expect(viewer).toHaveCount(0);
 });
 
 test('opens a shared gallery and scopes its controls to the selected folder', async ({ page }) => {

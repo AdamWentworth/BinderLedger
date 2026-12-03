@@ -97,22 +97,18 @@ export function CollectionCardViewer({ entry, catalogImage, navigation, compact 
             {width > 0 ? slides.map((card, slot) => {
               if (!card) return null;
               const active = slot === 1;
-              const distance = Animated.subtract(activeIndex + slot - 1, position);
               return (
-                <Animated.View
+                <ViewerSlide
                   key={card.id}
-                  accessibilityElementsHidden={!active}
-                  aria-hidden={!active}
-                  style={[styles.frame, {
-                    left: (width - cardWidth) / 2,
-                    width: cardWidth,
-                    opacity: distance.interpolate({
-                      inputRange: [-1, 0, 1], outputRange: [0.56, 1, 0.56], extrapolate: 'clamp',
-                    }),
-                    transform: [{ translateX: Animated.multiply(distance, stride) }],
-                  }]}>
-                  <ViewerImage entry={card} catalogImage={active ? catalogImage : null} active={active} />
-                </Animated.View>
+                  entry={card}
+                  catalogImage={active ? catalogImage : null}
+                  active={active}
+                  index={activeIndex + slot - 1}
+                  position={position}
+                  left={(width - cardWidth) / 2}
+                  width={cardWidth}
+                  stride={stride}
+                />
               );
             }) : null}
           </View>
@@ -134,6 +130,34 @@ export function CollectionCardViewer({ entry, catalogImage, navigation, compact 
         </View>
       ) : null}
     </View>
+  );
+}
+
+function ViewerSlide({ entry, catalogImage, active, index, position, left, width, stride }: {
+  entry: CollectionEntry;
+  catalogImage: string | null;
+  active: boolean;
+  index: number;
+  position: Animated.Value;
+  left: number;
+  width: number;
+  stride: number;
+}) {
+  const motion = useMemo(() => {
+    const distance = Animated.subtract(index, position);
+    return {
+      opacity: distance.interpolate({
+        inputRange: [-1, 0, 1], outputRange: [0.56, 1, 0.56], extrapolate: 'clamp',
+      }),
+      transform: [{ translateX: Animated.multiply(distance, stride) }],
+    };
+  }, [index, position, stride]);
+
+  return (
+    <Animated.View accessibilityElementsHidden={!active} aria-hidden={!active}
+      style={[styles.frame, { left, width }, motion]}>
+      <ViewerImage entry={entry} catalogImage={catalogImage} active={active} />
+    </Animated.View>
   );
 }
 

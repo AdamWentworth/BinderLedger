@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query';
+import { queryOptions, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Image } from 'expo-image';
 import {
   AlertTriangle,
@@ -12,7 +12,7 @@ import {
   Plus,
   X,
 } from 'lucide-react-native';
-import { type ReactNode, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Linking,
@@ -76,10 +76,16 @@ type OwnedCardDetail = {
 };
 
 export function OwnedCardDetailModal({ entry, ...owned }: OwnedCardDetail) {
-  const pricing = useQuery({
-    queryKey: ['collection', 'pricing', entry.id, entry.edition, entry.finish, entry.language, entry.condition],
-    queryFn: ({ signal }) => getCollectionEntryPricing(entry.id, signal),
-  });
+  const pricing = useQuery(ownedPricingQuery(entry));
+  const queryClient = useQueryClient();
+  const { previous, next } = owned.navigation ?? {};
+  const browsing = !owned.editor && !pricing.isPending;
+  useEffect(() => {
+    if (!browsing) return;
+    if (previous) void queryClient.prefetchQuery(ownedPricingQuery(previous));
+    if (next) void queryClient.prefetchQuery(ownedPricingQuery(next));
+  }, [browsing, next, previous, queryClient]);
+
   const listing: CatalogListing = pricing.data ?? {
     id: String(entry.id),
     cardId: entry.cardId,
@@ -108,10 +114,18 @@ export function OwnedCardDetailModal({ entry, ...owned }: OwnedCardDetail) {
       owned={{
         ...owned,
         entry,
-        pricingStatus: pricing.isPending ? 'loading' : pricing.isError || !pricing.data ? 'unavailable' : undefined,
+        pricingStatus: pricing.isPending ? 'loading' : !pricing.data ? 'unavailable' : undefined,
       }}
     />
   );
+}
+
+function ownedPricingQuery(entry: CollectionEntry) {
+  return queryOptions({
+    queryKey: ['collection', 'pricing', entry.id, entry.edition, entry.finish, entry.language, entry.condition],
+    queryFn: ({ signal }) => getCollectionEntryPricing(entry.id, signal),
+    staleTime: 30_000,
+  });
 }
 
 type CardDetailContentProps = {
@@ -157,13 +171,15 @@ function CardDetailPanel({
   const [adding, setAdding] = useState(false);
   const [collectionNotice, setCollectionNotice] = useState('');
   const scrollViewRef = useRef<ScrollView>(null);
-  const historyOffset = useRef<{ cardID: typeof cardID; y: number } | null>(null);
+  const historyOffset = useRef<number | null>(null);
   const pendingHistoryScroll = useRef<typeof cardID | null>(null);
   const selectedVariant = listing.variants.find((variant) => variant.id === historyVariantID) ?? initialVariant;
   const selectedVariantID = selectedVariant?.id ?? '';
   const conditionRows = owned ? marketConditions.map((condition) =>
     listing.variants.find((variant) => variant.condition === condition) ?? { id: condition, condition, currentPrice: null },
   ) : listing.variants;
+  const gallery = !!owned?.navigation;
+  const loadingPrices = gallery && owned?.pricingStatus === 'loading';
   const image = owned?.entry.imageUrl ?? listing.imageUrl ?? owned?.entry.artworkUrl ?? null;
   const viewer = owned?.navigation ? (
     <CollectionCardViewer entry={owned.entry} catalogImage={listing.imageUrl} navigation={owned.navigation} compact={compact} />
@@ -177,34 +193,55 @@ function CardDetailPanel({
   const conditionSource = listing.variants[0]?.sourceProvider;
   const hasQualityWarning = !owned?.pricingStatus &&
     (listing.priceQuality.status !== 'current' || listing.priceQuality.reason !== null);
+  const priceNotice = owned?.pricingStatus ? (
+    !loadingPrices ? (
+      <View accessibilityLiveRegion="polite" style={styles.pricingStatus}>
+        {owned.pricingStatus === 'loading' ? <ActivityIndicator color={colors.brand} /> : null}
+        <Text style={styles.cardMeta}>
+          {owned.pricingStatus === 'loading' ? 'Loading pricing…' : 'Catalog pricing is unavailable for this printing.'}
+        </Text>
+      </View>
+    ) : null
+  ) : hasQualityWarning ? (
+    <View style={styles.qualityNotice}>
+      {estimatedPricing ? (
+        <BadgeDollarSign color={colors.brass} size={18} />
+      ) : listing.priceQuality.status === 'historical' ? (
+        <History color={colors.warning} size={18} />
+      ) : (
+        <CircleAlert color={colors.warning} size={18} />
+      )}
+      <Text style={styles.qualityNoticeText}>{priceQualityMessage(listing)}</Text>
+    </View>
+  ) : null;
 
   const historyQuery = useQuery({
     queryKey: ['market', 'history', selectedVariantID, period],
     queryFn: ({ signal }) => getVariantHistory(selectedVariantID, period, signal),
     enabled: !owned?.editor && !adding && priceView === 'conditions' && selectedVariantID !== '',
-    placeholderData: (previous, query) => query?.queryKey[2] === selectedVariantID ? previous : undefined,
+    placeholderData: gallery ? undefined : (previous, query) => query?.queryKey[2] === selectedVariantID ? previous : undefined,
   });
   const history = historyQuery.data;
 
   const scrollToHistory = () => {
-    if (historyOffset.current?.cardID !== cardID) return;
+    if (historyOffset.current === null) return;
     scrollViewRef.current?.scrollTo({
       animated: true,
-      y: Math.max(0, historyOffset.current.y - spacing.md),
+      y: Math.max(0, historyOffset.current - spacing.md),
     });
   };
 
   const selectVariant = (variantID: string) => {
     pendingHistoryScroll.current = cardID;
     setPricing((current) => ({ ...current, historyVariantID: variantID }));
-    if (historyOffset.current?.cardID === cardID) {
+    if (historyOffset.current !== null) {
       requestAnimationFrame(scrollToHistory);
       pendingHistoryScroll.current = null;
     }
   };
 
   const placeHistory = (event: LayoutChangeEvent) => {
-    historyOffset.current = { cardID, y: event.nativeEvent.layout.y };
+    historyOffset.current = event.nativeEvent.layout.y;
     if (pendingHistoryScroll.current === cardID) {
       pendingHistoryScroll.current = null;
       requestAnimationFrame(scrollToHistory);
@@ -217,8 +254,9 @@ function CardDetailPanel({
         <View style={[styles.dialog, compact && styles.dialogCompact]}>
           <View style={styles.modalHeader}>
             <View style={styles.modalHeading}>
-              <Text accessibilityRole="header" style={styles.cardName}>{listing.name}</Text>
-              <Text style={styles.cardMeta}>
+              <Text accessibilityRole="header" numberOfLines={gallery ? 1 : undefined}
+                adjustsFontSizeToFit={gallery} minimumFontScale={0.8} style={[styles.cardName, gallery && styles.galleryName]}>{listing.name}</Text>
+              <Text numberOfLines={gallery ? 1 : undefined} style={[styles.cardMeta, gallery && styles.galleryMeta]}>
                 {owned
                   ? [owned.entry.setName, owned.entry.number, listing.rarity].filter(Boolean).join(' / ')
                   : `${listing.setName} / ${listing.number} / ${listing.rarity ?? 'Unknown rarity'}`}
@@ -277,28 +315,7 @@ function CardDetailPanel({
                     ) : null}
                   </View>
                 ) : null}
-                {owned?.pricingStatus ? (
-                  <View accessibilityLiveRegion="polite" style={styles.pricingStatus}>
-                    {owned.pricingStatus === 'loading' ? <ActivityIndicator color={colors.brand} /> : null}
-                    <Text style={styles.cardMeta}>
-                      {owned.pricingStatus === 'loading' ? 'Loading pricing…' : 'Catalog pricing is unavailable for this printing.'}
-                    </Text>
-                  </View>
-                ) : null}
-                {hasQualityWarning ? (
-                  <View style={styles.qualityNotice}>
-                    {estimatedPricing ? (
-                      <BadgeDollarSign color={colors.brass} size={18} />
-                    ) : listing.priceQuality.status === 'historical' ? (
-                      <History color={colors.warning} size={18} />
-                    ) : (
-                      <CircleAlert color={colors.warning} size={18} />
-                    )}
-                    <Text style={styles.qualityNoticeText}>
-                      {priceQualityMessage(listing)}
-                    </Text>
-                  </View>
-                ) : null}
+                {!gallery ? priceNotice : null}
 
                 <View style={[styles.cardOverview, compact && styles.cardOverviewCompact]}>
                   {!compact ? viewer : null}
@@ -319,7 +336,7 @@ function CardDetailPanel({
                   ) : null}
 
                   <View style={styles.variantGroups}>
-                    <View style={styles.variantGroup}>
+                    <View aria-busy={loadingPrices || undefined} style={styles.variantGroup}>
                       <Text style={styles.printing}>
                         {listing.edition} / {listing.finish} / {listing.language}
                       </Text>
@@ -353,7 +370,12 @@ function CardDetailPanel({
 
                       {priceView === 'graded' ? (
                         <>
-                          {!hasGradedPricing && owned?.pricingStatus !== 'loading' ? (
+                          {loadingPrices ? (
+                            <View style={styles.variantRow}>
+                              <Text accessibilityLiveRegion="polite" style={styles.cardMeta}>Loading grade benchmarks…</Text>
+                              <View style={styles.pricePlaceholder} />
+                            </View>
+                          ) : !hasGradedPricing && owned?.pricingStatus !== 'loading' ? (
                             <Text style={styles.cardMeta}>No grade benchmarks are available for this printing.</Text>
                           ) : null}
                           {valuationGroups.map((group, groupIndex) => (
@@ -419,11 +441,12 @@ function CardDetailPanel({
                             const historyAvailable = variant.currentPrice !== null;
                             return (
                               <Pressable
-                                accessibilityLabel={`View ${listing.edition} ${listing.finish} ${variant.condition} price history`}
+                                accessibilityLabel={loadingPrices ? `${variant.condition} price loading`
+                                  : `View ${listing.edition} ${listing.finish} ${variant.condition} price history`}
                                 accessibilityRole="button"
                                 accessibilityState={{ disabled: !historyAvailable, selected }}
                                 disabled={!historyAvailable}
-                                key={variant.id}
+                                key={owned ? variant.condition : variant.id}
                                 onPress={() => selectVariant(variant.id)}
                                 style={({ pressed }) => [
                                   styles.variantRow,
@@ -433,24 +456,26 @@ function CardDetailPanel({
                                 <Text style={[styles.condition, selected && styles.conditionSelected]}>
                                   {variant.condition}
                                 </Text>
-                                <View style={styles.variantValue}>
-                                  <Text
-                                    style={[
-                                      styles.variantPrice,
-                                      selected && styles.variantPriceSelected,
-                                      !historyAvailable && styles.variantPriceUnavailable,
-                                    ]}>
-                                    {historyAvailable
-                                      ? formatCurrency(variant.currentPrice)
-                                      : 'Unavailable'}
-                                  </Text>
-                                  {historyAvailable ? (
-                                    <ChevronRight
-                                      color={selected ? colors.brand : colors.textMuted}
-                                      size={17}
-                                    />
-                                  ) : null}
-                                </View>
+                                {loadingPrices ? <View style={styles.pricePlaceholder} /> : (
+                                  <View style={styles.variantValue}>
+                                    <Text
+                                      style={[
+                                        styles.variantPrice,
+                                        selected && styles.variantPriceSelected,
+                                        !historyAvailable && styles.variantPriceUnavailable,
+                                      ]}>
+                                      {historyAvailable
+                                        ? formatCurrency(variant.currentPrice)
+                                        : 'Unavailable'}
+                                    </Text>
+                                    {historyAvailable ? (
+                                      <ChevronRight
+                                        color={selected ? colors.brand : colors.textMuted}
+                                        size={17}
+                                      />
+                                    ) : null}
+                                  </View>
+                                )}
                               </Pressable>
                             );
                           })}
@@ -467,12 +492,13 @@ function CardDetailPanel({
                           ) : null}
                         </>
                       )}
+                      {gallery ? priceNotice : null}
                     </View>
                   </View>
                 </View>
 
-                {priceView === 'conditions' && selectedVariant ? (
-                  <View key={cardID} onLayout={placeHistory} style={styles.historySection}>
+                {priceView === 'conditions' && (selectedVariant || loadingPrices) ? (
+                  <View onLayout={placeHistory} style={styles.historySection}>
                     <View style={[styles.historyHeader, compact && styles.historyHeaderCompact]}>
                       <View style={styles.historyHeading}>
                         <View style={styles.historyTitleRow}>
@@ -488,21 +514,28 @@ function CardDetailPanel({
                           ) : null}
                         </View>
                         <Text style={styles.historyVariant}>
-                          {listing.edition} / {listing.finish} / {selectedVariant.condition}
+                          {listing.edition} / {listing.finish} / {selectedVariant?.condition ?? owned?.entry.condition ?? 'Condition pending'}
                         </Text>
                       </View>
-                      {history ? (
-                        <View style={[styles.historyStats, compact && styles.historyStatsCompact]}>
-                          <Text style={styles.historyPrice}>{formatCurrency(history.endPrice)}</Text>
-                          <MarketMovementValue
-                            amount={history.changeAmount}
-                            mode="amount"
-                            percent={history.changePercent}
-                            prominent
-                          />
-                          <Text style={styles.observationCount}>
-                            {history.points.length} observations
-                          </Text>
+                      {history || gallery ? (
+                        <View style={[
+                          styles.historyStats, compact && styles.historyStatsCompact,
+                          gallery && (compact ? styles.galleryHistoryStatsCompact : styles.galleryHistoryStats),
+                        ]}>
+                          {history ? (
+                            <>
+                              <Text style={styles.historyPrice}>{formatCurrency(history.endPrice)}</Text>
+                              <MarketMovementValue
+                                amount={history.changeAmount}
+                                mode="amount"
+                                percent={history.changePercent}
+                                prominent
+                              />
+                              <Text style={styles.observationCount}>
+                                {history.points.length} observations
+                              </Text>
+                            </>
+                          ) : <View style={styles.pricePlaceholder} />}
                         </View>
                       ) : null}
                     </View>
@@ -515,9 +548,9 @@ function CardDetailPanel({
                       <View style={styles.historyStatus}>
                         <Text style={styles.historyStatusText}>Price history is unavailable.</Text>
                       </View>
-                    ) : historyQuery.isFetching || !history ? (
+                    ) : !history || (!gallery && historyQuery.isFetching) ? (
                       <View style={styles.historyStatus}>
-                        <ActivityIndicator color={colors.brand} />
+                        <ActivityIndicator accessibilityLabel="Loading market history" color={colors.brand} />
                       </View>
                     ) : (
                       <PriceHistoryChart points={history.points} />
@@ -589,6 +622,7 @@ const styles = StyleSheet.create({
   modalHeading: {
     flex: 1,
     gap: spacing.xs,
+    minWidth: 0,
   },
   headerActions: {
     alignItems: 'center',
@@ -619,6 +653,8 @@ const styles = StyleSheet.create({
     color: colors.textMuted,
     fontSize: 12,
   },
+  galleryName: { lineHeight: 27 },
+  galleryMeta: { lineHeight: 16 },
   closeButton: {
     alignItems: 'center',
     borderRadius: 4,
@@ -759,6 +795,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     gap: spacing.xs,
   },
+  pricePlaceholder: { backgroundColor: colors.surfaceRaised, borderRadius: 4, height: 12, width: 54 },
   variantPrice: {
     color: colors.text,
     fontSize: 14,
@@ -895,6 +932,8 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     gap: spacing.sm,
   },
+  galleryHistoryStats: { justifyContent: 'center', minHeight: 60 },
+  galleryHistoryStatsCompact: { minHeight: 30 },
   historyPrice: {
     color: colors.text,
     fontSize: 24,

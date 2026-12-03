@@ -1,4 +1,4 @@
-import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import { Image } from 'expo-image';
 import {
   AlertTriangle,
@@ -129,7 +129,11 @@ function CardDetailContent(props: CardDetailContentProps) {
   const compact = width < 680;
   return (
     <Modal animationType={compact ? 'none' : 'fade'} onRequestClose={props.onClose} transparent visible>
-      <CardDetailPanel key={props.owned?.entry.id ?? props.listing.id} {...props} compact={compact} />
+      <CardDetailPanel
+        key={props.owned?.navigation ? 'collection-gallery' : props.owned?.entry.id ?? props.listing.id}
+        {...props}
+        compact={compact}
+      />
     </Modal>
   );
 }
@@ -141,14 +145,20 @@ function CardDetailPanel({
     listing.variants.find(
       (variant) => variant.id === listing.selectedVariantId && variant.currentPrice !== null,
     ) ?? listing.variants.find((variant) => variant.currentPrice !== null);
-  const [historyVariantID, setHistoryVariantID] = useState<string>();
-  const [period, setPeriod] = useState<MarketPeriod>(owned?.initialPeriod ?? initialPeriod ?? '1m');
-  const [priceView, setPriceView] = useState<PriceView>(owned?.entry.grader ? 'graded' : 'conditions');
+  const cardID = owned?.entry.id ?? listing.id;
+  const defaultPricing: { cardID: string | number; historyVariantID?: string; period: MarketPeriod; priceView: PriceView } = {
+    cardID,
+    period: owned?.initialPeriod ?? initialPeriod ?? '1m',
+    priceView: owned?.entry.grader ? 'graded' : 'conditions',
+  };
+  const [pricing, setPricing] = useState(defaultPricing);
+  if (pricing.cardID !== cardID) setPricing(defaultPricing);
+  const { historyVariantID, period, priceView } = pricing;
   const [adding, setAdding] = useState(false);
   const [collectionNotice, setCollectionNotice] = useState('');
   const scrollViewRef = useRef<ScrollView>(null);
-  const historyOffset = useRef<number | null>(null);
-  const pendingHistoryScroll = useRef(false);
+  const historyOffset = useRef<{ cardID: typeof cardID; y: number } | null>(null);
+  const pendingHistoryScroll = useRef<typeof cardID | null>(null);
   const selectedVariant = listing.variants.find((variant) => variant.id === historyVariantID) ?? initialVariant;
   const selectedVariantID = selectedVariant?.id ?? '';
   const conditionRows = owned ? marketConditions.map((condition) =>
@@ -172,31 +182,31 @@ function CardDetailPanel({
     queryKey: ['market', 'history', selectedVariantID, period],
     queryFn: ({ signal }) => getVariantHistory(selectedVariantID, period, signal),
     enabled: !owned?.editor && !adding && priceView === 'conditions' && selectedVariantID !== '',
-    placeholderData: keepPreviousData,
+    placeholderData: (previous, query) => query?.queryKey[2] === selectedVariantID ? previous : undefined,
   });
   const history = historyQuery.data;
 
   const scrollToHistory = () => {
-    if (historyOffset.current === null) return;
+    if (historyOffset.current?.cardID !== cardID) return;
     scrollViewRef.current?.scrollTo({
       animated: true,
-      y: Math.max(0, historyOffset.current - spacing.md),
+      y: Math.max(0, historyOffset.current.y - spacing.md),
     });
   };
 
   const selectVariant = (variantID: string) => {
-    pendingHistoryScroll.current = true;
-    setHistoryVariantID(variantID);
-    if (historyOffset.current !== null) {
+    pendingHistoryScroll.current = cardID;
+    setPricing((current) => ({ ...current, historyVariantID: variantID }));
+    if (historyOffset.current?.cardID === cardID) {
       requestAnimationFrame(scrollToHistory);
-      pendingHistoryScroll.current = false;
+      pendingHistoryScroll.current = null;
     }
   };
 
   const placeHistory = (event: LayoutChangeEvent) => {
-    historyOffset.current = event.nativeEvent.layout.y;
-    if (pendingHistoryScroll.current) {
-      pendingHistoryScroll.current = false;
+    historyOffset.current = { cardID, y: event.nativeEvent.layout.y };
+    if (pendingHistoryScroll.current === cardID) {
+      pendingHistoryScroll.current = null;
       requestAnimationFrame(scrollToHistory);
     }
   };
@@ -322,7 +332,7 @@ function CardDetailPanel({
                                 accessibilityRole="tab"
                                 aria-selected={selected}
                                 key={view}
-                                onPress={() => setPriceView(view)}
+                                onPress={() => setPricing((current) => ({ ...current, priceView: view }))}
                                 style={({ pressed }) => [
                                   styles.priceTab,
                                   selected && styles.priceTabSelected,
@@ -462,7 +472,7 @@ function CardDetailPanel({
                 </View>
 
                 {priceView === 'conditions' && selectedVariant ? (
-                  <View onLayout={placeHistory} style={styles.historySection}>
+                  <View key={cardID} onLayout={placeHistory} style={styles.historySection}>
                     <View style={[styles.historyHeader, compact && styles.historyHeaderCompact]}>
                       <View style={styles.historyHeading}>
                         <View style={styles.historyTitleRow}>
@@ -498,7 +508,7 @@ function CardDetailPanel({
                     </View>
 
                     <View style={styles.periodControl}>
-                      <MarketPeriodControl onChange={setPeriod} period={period} />
+                      <MarketPeriodControl onChange={(value) => setPricing((current) => ({ ...current, period: value }))} period={period} />
                     </View>
 
                     {historyQuery.isError ? (

@@ -123,6 +123,12 @@ test('shows market value change for every folder and keeps the selected period w
   await expect(binder).toContainText('7-day price change');
   await expect(binder.getByText('+$5.00', { exact: true })).toBeVisible();
   await binder.tap();
+  const valueOverview = page.getByRole('button', { name: /Value overview/ });
+  await expect(valueOverview).toHaveAttribute('aria-expanded', 'false');
+  await expect(valueOverview).toContainText('$100.00');
+  await expect(page.getByText('Price change period')).toHaveCount(0);
+  await valueOverview.tap();
+  await expect(valueOverview).toHaveAttribute('aria-expanded', 'true');
   await expect(page.getByRole('tab', { name: '1W', exact: true, selected: true })).toBeVisible();
   await expect(page.getByText('Market value', { exact: true })).toBeVisible();
   await expect(page.getByText('2 of 2 with price & cost', { exact: true })).toBeVisible();
@@ -132,10 +138,52 @@ test('shows market value change for every folder and keeps the selected period w
   await page.getByRole('tab', { name: '1Y', exact: true }).tap();
   await expect(page.getByText('1-year price change')).toBeVisible();
   await expect(page.getByText('+$20.00', { exact: true })).toBeVisible();
+  await valueOverview.tap();
+  await expect(valueOverview).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.getByText('1-year price change')).toHaveCount(0);
   await page.getByRole('button', { name: 'All folders' }).tap();
   await all.tap();
+  await expect(valueOverview).toHaveAttribute('aria-expanded', 'false');
+  await valueOverview.tap();
   await expect(page.getByRole('tab', { name: '1Y', exact: true, selected: true })).toBeVisible();
   await expect(page.getByText('2 of 3 compared')).toBeVisible();
+});
+
+test('keeps folder navigation visible while mobile gallery controls scroll away', async ({ page }) => {
+  const entries = Array.from({ length: 60 }, (_, index) => ({
+    ...common, id: index + 1, cardId: `card-${index + 1}`, cardName: `Card ${index + 1}`,
+    folder: 'Binder', quantity: 1, unitPrice: 60 - index,
+  }));
+  await page.route('**/api/collection', (route) => route.fulfill({ json: {
+    folders: [{ id: 1, name: 'Binder', coverUrl: null, coverEntryId: null }],
+    entries,
+  } }));
+  await page.route('**/api/collection/value-movements?*', (route) => route.fulfill({ json: null }));
+
+  await page.setViewportSize({ width: 390, height: 680 });
+  await page.goto('/collection?folder=1');
+  const heading = page.getByRole('heading', { name: 'Binder', exact: true });
+  const back = page.getByRole('button', { name: 'All folders' });
+  const folder = page.getByRole('button', { name: 'Binder, 60 cards' });
+  const search = page.getByRole('textbox', { name: 'Search cards' });
+  const value = page.getByRole('button', { name: /Value overview/ });
+  const list = page.getByTestId('collection-card-list');
+  await expect(page.getByRole('button', { name: /^Card 1, / })).toBeInViewport();
+  await expect(search).toBeInViewport();
+  const headingTop = (await heading.boundingBox())!.y;
+
+  await list.evaluate((element) => { element.scrollTop = 950; });
+  await expect(search).not.toBeInViewport();
+  await expect(value).not.toBeInViewport();
+  await expect(back).toBeInViewport();
+  expect((await heading.boundingBox())!.y).toBe(headingTop);
+
+  await back.tap();
+  await folder.tap();
+  await expect.poll(() => list.evaluate((element) => element.scrollTop)).toBeCloseTo(950, 0);
+  await list.evaluate((element) => { element.scrollTop = 0; });
+  await expect(search).toBeInViewport();
+  await expect(value).toBeInViewport();
 });
 
 test('opens a shared gallery and scopes its controls to the selected folder', async ({ page }) => {

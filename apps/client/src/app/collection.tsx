@@ -65,6 +65,7 @@ export default function CollectionScreen() {
   const view: CollectionView = folderParam === 'all' ? 'all'
     : Number.isSafeInteger(folderID) && folderID > 0 ? folderID : 'folders';
   const [galleryFilters, setGalleryFilters] = useState<Record<string, CollectionGalleryFilters>>({});
+  const [expandedGalleryValues, setExpandedGalleryValues] = useState<Partial<Record<CollectionView, boolean>>>({});
   const [filtersRestored, setFiltersRestored] = useState(false);
   const galleryOffsets = useRef<Record<string, number>>({});
   const [folderNameEdit, setFolderNameEdit] = useState<CollectionFolder | 'new' | null>(null);
@@ -239,14 +240,19 @@ export default function CollectionScreen() {
           getScrollOffset={() => galleryOffsets.current[view] ?? 0}
           onScrollOffset={(offset) => { galleryOffsets.current[view] = offset; }}
           onBack={() => openView('folders')}
-          valueChange={(
-            <>
-              <CollectionValueFigures totals={totals} inset />
-              <CollectionValueRange {...valueRange} carriedForwardCopies={scopedValue?.carriedForwardCopies}>
-                <CollectionValueChange detailed period={valuePeriod} copies={totals.copies} movement={scopedValue} state={valueState} />
-              </CollectionValueRange>
-            </>
-          )}
+          valuation={{
+            marketValue: totals.value,
+            expanded: expandedGalleryValues[view] ?? false,
+            onToggle: () => setExpandedGalleryValues((current) => ({ ...current, [view]: !current[view] })),
+            details: (
+              <>
+                <CollectionValueFigures totals={totals} inset />
+                <CollectionValueRange {...valueRange} carriedForwardCopies={scopedValue?.carriedForwardCopies}>
+                  <CollectionValueChange detailed period={valuePeriod} copies={totals.copies} movement={scopedValue} state={valueState} />
+                </CollectionValueRange>
+              </>
+            ),
+          }}
           onSave={async (id, edit) => {
             await updateCollectionEntry(id, edit);
             await reloadCollection();

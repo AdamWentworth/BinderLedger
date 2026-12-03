@@ -1,5 +1,5 @@
 import { Image } from 'expo-image';
-import { ArrowLeft, Check, FolderInput, ImageOff, ImagePlus, Layers, ListChecks, Pencil, X } from 'lucide-react-native';
+import { ArrowLeft, Check, ChevronDown, ChevronUp, FolderInput, ImageOff, ImagePlus, Layers, ListChecks, Pencil, X } from 'lucide-react-native';
 import { type ReactNode, useMemo, useRef, useState } from 'react';
 import { FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -63,7 +63,7 @@ export function normalizeCollectionGalleryFilters(filters?: CollectionGalleryFil
 
 export function CollectionCardGallery({
   title, entries, folders, contentWidth, compact, filters, onFiltersChange, getScrollOffset, onScrollOffset,
-  onBack, onSave, onMove, onSetCondition, onRename, coverEditor, renderCardAction, valueChange,
+  onBack, onSave, onMove, onSetCondition, onRename, coverEditor, renderCardAction, valuation,
 }: {
   title: string;
   entries: CollectionEntry[];
@@ -81,7 +81,7 @@ export function CollectionCardGallery({
   onRename?: () => void;
   coverEditor?: ReactNode;
   renderCardAction?: (entry: CollectionEntry) => ReactNode;
-  valueChange?: ReactNode;
+  valuation: { marketValue: number | null; details: ReactNode; expanded: boolean; onToggle: () => void };
 }) {
   const { query, sort, condition } = filters;
   const [dialog, setDialog] = useState<number | 'cover' | 'move' | null>(null);
@@ -90,6 +90,7 @@ export function CollectionCardGallery({
   const [selection, setSelection] = useState<Set<number> | null>(null);
   const [notice, setNotice] = useState('');
   const [listWidth, setListWidth] = useState(0);
+  const [listHeaderHeight, setListHeaderHeight] = useState(0);
   const list = useRef<FlatList<CollectionEntry>>(null);
   const restoringOffset = useRef(true);
   // The measured content excludes a classic scrollbar. Leave room for overlay indicators too.
@@ -138,15 +139,35 @@ export function CollectionCardGallery({
     setNotice(`Moved ${count.toLocaleString()} ${count === 1 ? 'card' : 'cards'} to ${folder}.`);
   }
 
+  const filterControls = (
+    <View style={styles.controls}>
+      <View style={[styles.search, compact && styles.searchCompact]}>
+        <SearchField onChangeText={(value) => updateFilters({ query: value })} value={query} />
+      </View>
+      <View style={styles.selection}>
+        <SelectionMenu accessibilityLabel="Sort cards" label="Sort" onChange={(value) => updateFilters({ sort: value })} options={sortOptions} value={sort} />
+      </View>
+      <View style={styles.selection}>
+        <SelectionMenu
+          accessibilityLabel="Filter by condition"
+          label="Condition"
+          onChange={(value) => updateFilters({ condition: value })}
+          options={conditionOptions}
+          value={condition}
+        />
+      </View>
+    </View>
+  );
+
   return (
     <SafeAreaView edges={['top']} style={styles.screen}>
       <View style={[styles.container, compact ? styles.compact : styles.wide]}>
-        <View style={styles.header}>
+        <View style={[styles.header, compact && styles.headerCompact]}>
           <Pressable accessibilityLabel="All folders" accessibilityRole="button" onPress={onBack} style={styles.iconButton}>
             <ArrowLeft color={colors.brand} size={22} />
           </Pressable>
           <View style={styles.heading}>
-            <Text accessibilityRole="header" numberOfLines={2} style={styles.title}>{title}</Text>
+            <Text accessibilityRole="header" numberOfLines={2} style={[styles.title, compact && styles.titleCompact]}>{title}</Text>
             <Text accessibilityLiveRegion="polite" style={styles.count}>
               {copies.toLocaleString()} {copies === 1 ? 'card' : 'cards'}
             </Text>
@@ -177,24 +198,8 @@ export function CollectionCardGallery({
             </Pressable>
           ) : null}
         </View>
-        {!selection ? valueChange : null}
-        <View style={styles.controls}>
-          <View style={[styles.search, compact && styles.searchCompact]}>
-            <SearchField onChangeText={(value) => updateFilters({ query: value })} value={query} />
-          </View>
-          <View style={styles.selection}>
-            <SelectionMenu accessibilityLabel="Sort cards" label="Sort" onChange={(value) => updateFilters({ sort: value })} options={sortOptions} value={sort} />
-          </View>
-          <View style={styles.selection}>
-            <SelectionMenu
-              accessibilityLabel="Filter by condition"
-              label="Condition"
-              onChange={(value) => updateFilters({ condition: value })}
-              options={conditionOptions}
-              value={condition}
-            />
-          </View>
-        </View>
+        {!compact && !selection ? valuation.details : null}
+        {!compact ? filterControls : null}
         {selection ? (
           <View style={styles.bulkToolbar}>
             <Text accessibilityLiveRegion="polite" style={styles.bulkCount}>
@@ -224,7 +229,26 @@ export function CollectionCardGallery({
           keyExtractor={(entry) => String(entry.id)}
           initialNumToRender={5}
           windowSize={5}
-          getItemLayout={(_, index) => ({ length: rowHeight, offset: rowHeight * index, index })}
+          getItemLayout={(_, index) => ({ length: rowHeight, offset: (compact ? listHeaderHeight : 0) + rowHeight * index, index })}
+          ListHeaderComponent={compact ? (
+            <View onLayout={({ nativeEvent }) => setListHeaderHeight(nativeEvent.layout.height)}>
+              {filterControls}
+              <Pressable
+                accessibilityRole="button"
+                aria-expanded={valuation.expanded}
+                onPress={valuation.onToggle}
+                style={({ pressed }) => [styles.valueToggle, pressed && styles.valueTogglePressed]}>
+                <Text style={styles.valueLabel}>Value overview</Text>
+                {!valuation.expanded && valuation.marketValue !== null ? (
+                  <Text numberOfLines={1} style={styles.valueAmount}>{formatCurrency(valuation.marketValue)}</Text>
+                ) : null}
+                {valuation.expanded
+                  ? <ChevronUp color={colors.textMuted} size={18} />
+                  : <ChevronDown color={colors.textMuted} size={18} />}
+              </Pressable>
+              {valuation.expanded ? valuation.details : null}
+            </View>
+          ) : null}
           columnWrapperStyle={styles.row}
           contentContainerStyle={styles.list}
           keyboardShouldPersistTaps="handled"
@@ -427,8 +451,10 @@ const styles = StyleSheet.create({
   compact: { paddingHorizontal: spacing.md },
   wide: { paddingHorizontal: spacing.xl },
   header: { alignItems: 'center', flexDirection: 'row', gap: spacing.sm, paddingVertical: spacing.md },
+  headerCompact: { paddingVertical: spacing.sm },
   heading: { flex: 1, gap: spacing.xs, minWidth: 0 },
   title: { color: colors.text, fontSize: 24, fontWeight: '800' },
+  titleCompact: { fontSize: 20, lineHeight: 24 },
   count: { color: colors.textMuted, fontSize: 13, fontVariant: ['tabular-nums'] },
   iconButton: {
     alignItems: 'center', backgroundColor: colors.surface, borderColor: colors.border,
@@ -438,6 +464,14 @@ const styles = StyleSheet.create({
   search: { flexGrow: 2, minWidth: 200 },
   searchCompact: { flexBasis: '100%' },
   selection: { flexBasis: 148, flexGrow: 1 },
+  valueToggle: {
+    alignItems: 'center', backgroundColor: colors.surface, borderColor: colors.border, borderRadius: 8,
+    borderWidth: 1, flexDirection: 'row', gap: spacing.sm, marginBottom: spacing.sm, minHeight: 44,
+    paddingHorizontal: spacing.sm + spacing.xs,
+  },
+  valueTogglePressed: { backgroundColor: colors.surfaceRaised, borderColor: colors.brand },
+  valueLabel: { color: colors.text, flex: 1, fontSize: 13, fontWeight: '700' },
+  valueAmount: { color: colors.brand, flexShrink: 1, fontSize: 13, fontVariant: ['tabular-nums'], fontWeight: '800' },
   bulkToolbar: {
     alignItems: 'center', flexDirection: 'row', flexWrap: 'wrap',
     gap: spacing.sm, paddingBottom: spacing.sm,

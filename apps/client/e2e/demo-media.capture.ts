@@ -1,8 +1,10 @@
 /// <reference types="node" />
 
-import { expect, test, type Browser, type Locator, type Page } from '@playwright/test';
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { expect, test, type Locator, type Page } from '@playwright/test';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, relative, resolve } from 'node:path';
+
+import { loadExamples } from './demo-media-examples';
 
 type DemoViewport = {
   height: number;
@@ -44,10 +46,20 @@ const captured: { generatedAt: string; screenshots: CapturedMedia[]; videos: Cap
   videos: [],
 };
 
+type Examples = Awaited<ReturnType<typeof loadExamples>>;
+type Tour = {
+  page: Page;
+  viewport: DemoViewport;
+  examples: Examples;
+  click: (locator: Locator) => Promise<void>;
+  shot: (name: string) => Promise<void>;
+};
+
+let examples: Examples;
 test.describe.configure({ mode: 'serial' });
 
-test.beforeAll(() => {
-  rmSync(outputRoot, { force: true, recursive: true });
+test.beforeAll(async ({ request }) => {
+  examples = await loadExamples(request);
   mkdirSync(screenshotsDirectory, { recursive: true });
   mkdirSync(videosDirectory, { recursive: true });
 });
@@ -57,172 +69,184 @@ test.afterAll(() => {
   writeFileSync(manifestPath, `${JSON.stringify(captured, null, 2)}\n`);
 });
 
-test('captures BinderLedger feature screenshots', async ({ browser }) => {
-  test.skip(!captureKinds.has('screenshots'), 'Screenshot capture was not selected.');
-
-  for (const viewport of viewports) {
-    const context = await browser.newContext(contextOptions(viewport));
-    const page = await context.newPage();
-
-    await captureScreenshot(page, viewport, 'catalog', async () => {
-      await openCatalog(page);
-    });
-
-    await captureScreenshot(page, viewport, 'catalog-card-details', async () => {
-      await clickWithPointer(page, viewport, catalogCard(page));
-      await expect(page.getByRole('button', { name: 'Close card details' })).toBeVisible();
-    });
-
-    await clickWithPointer(page, viewport, page.getByRole('button', { name: 'Close card details' }));
-    await captureScreenshot(page, viewport, 'catalog-sets', async () => {
-      await clickWithPointer(page, viewport, page.getByRole('tab', { name: 'Sets', exact: true }));
-      await expect(page.getByText(/\d+ print runs/)).toBeVisible();
-    });
-
-    await captureScreenshot(page, viewport, 'market-overview', async () => {
-      await openMarket(page);
-    });
-
-    await captureScreenshot(page, viewport, 'market-set-rankings', async () => {
-      await clickWithPointer(page, viewport, marketCategory(page, 'Sets'));
-      await expect(page.getByText('Set rankings')).toBeVisible();
-    });
-
-    await captureScreenshot(page, viewport, 'market-card-movers', async () => {
-      await clickWithPointer(page, viewport, marketCategory(page, 'Cards'));
-      await expect(page.getByText('Card movement', { exact: true })).toBeVisible();
-      const mover = marketMover(page).first();
-      await expect(mover).toBeVisible();
-      await clickWithPointer(page, viewport, mover);
-      await expect(page.getByText('Price history')).toBeVisible();
-    });
-
-    await context.close();
-  }
-});
-
-test('records BinderLedger walkthrough videos', async ({ browser }) => {
-  test.skip(!captureKinds.has('videos'), 'Video capture was not selected.');
-
-  for (const viewport of viewports) {
-    await recordVideo(browser, viewport, 'catalog-exploration', async (page) => {
-      await openCatalog(page);
-      await pause(page, 650);
-      await clickWithPointer(
-        page,
-        viewport,
-        page.getByRole('tab', { name: 'Compact card size' }),
-        600,
-      );
-      await smoothScrollBy(page, viewport.isMobile ? 420 : 520, 900);
-      await smoothScrollToTop(page, 750);
-      await clickWithPointer(page, viewport, catalogCard(page), 900);
-      await expect(page.getByRole('button', { name: 'Close card details' })).toBeVisible();
-      await pause(page, 1_000);
-      await clickWithPointer(page, viewport, page.getByRole('button', { name: 'Close card details' }), 650);
-      await clickWithPointer(page, viewport, page.getByRole('tab', { name: 'Sets', exact: true }), 750);
-      await expect(page.getByText(/\d+ print runs/)).toBeVisible();
-      await smoothScrollBy(page, viewport.isMobile ? 360 : 460, 1_000);
-    });
-
-    await recordVideo(browser, viewport, 'market-exploration', async (page) => {
-      await openMarket(page);
-      await pause(page, 650);
-      await smoothScrollBy(page, viewport.isMobile ? 360 : 440, 900);
-      await smoothScrollToTop(page, 700);
-      await clickWithPointer(page, viewport, marketCategory(page, 'Sets'), 750);
-      await expect(page.getByText('Set rankings')).toBeVisible();
-      await smoothScrollBy(page, viewport.isMobile ? 420 : 520, 900);
-      await smoothScrollToTop(page, 700);
-      await clickWithPointer(page, viewport, marketCategory(page, 'Cards'), 800);
-      await expect(page.getByText('Card movement', { exact: true })).toBeVisible();
-      const mover = marketMover(page).first();
-      await clickWithPointer(page, viewport, mover, 800);
-      await expect(page.getByText('Price history')).toBeVisible();
-      await pause(page, 1_000);
-      const detailsButton = page.getByRole('button', { name: /^Open .* card details$/ }).first();
-      if (await detailsButton.isVisible().catch(() => false)) {
-        await clickWithPointer(page, viewport, detailsButton, 900);
-        await expect(page.getByRole('button', { name: 'Close card details' })).toBeVisible();
-        await pause(page, 900);
+for (const viewport of viewports) {
+  for (const [name, walkthrough] of Object.entries({
+    'catalog-exploration': catalog,
+    'market-exploration': market,
+    'collection-exploration': collection,
+    'scan-review': scan,
+  })) {
+    test(`${name} (${viewport.key})`, async ({ browser, baseURL }) => {
+      const record = captureKinds.has('videos');
+      const context = await browser.newContext({
+        ...contextOptions(viewport), baseURL,
+        recordVideo: record ? { dir: videosDirectory, size: { height: viewport.height, width: viewport.width } } : undefined,
+      });
+      const page = await context.newPage();
+      await examples.isolate(page);
+      const video = page.video();
+      try {
+        await walkthrough({
+          page, viewport, examples,
+          click: (target) => clickWithPointer(page, viewport, target),
+          shot: async (label) => {
+            await hidePointer(page);
+            await waitForVisualReady(page);
+            if (captureKinds.has('screenshots')) {
+              const path = resolve(screenshotsDirectory, `binderledger-${label}-${viewport.key}.png`);
+              await page.screenshot({ path });
+              captured.screenshots.push({ name: label, path: artifactPath(path), viewport: viewport.key });
+            }
+            if (record) await pause(page, 950);
+          },
+        });
+      } catch (error) {
+        await page.screenshot({ path: test.info().outputPath('capture-failure.png') });
+        throw error;
+      } finally {
+        await context.close();
+      }
+      if (video) {
+        const path = resolve(videosDirectory, `binderledger-${name}-${viewport.key}.webm`);
+        await video.saveAs(path);
+        await video.delete();
+        captured.videos.push({ name, path: artifactPath(path), viewport: viewport.key });
       }
     });
   }
+}
+
+async function catalog({ page, click, shot }: Tour) {
+  await page.goto('/');
+  const search = page.getByPlaceholder('Search name or number');
+  await expect(page.getByRole('button', { name: /^Open .+, .+, .+, / }).first()).toBeVisible();
+  await click(search);
+  await search.fill('Pikachu');
+  await search.blur();
+  const pikachu = page.getByRole('button', { name: /^Open Pikachu, Base Set, Unlimited, Normal/ });
+  await expect(pikachu).toBeVisible();
+  await shot('catalog');
+  await click(page.getByRole('tab', { name: 'Compact card size' }));
+  await click(pikachu);
+  await expect(page.getByRole('heading', { name: 'Pikachu', exact: true })).toBeVisible();
+  await shot('catalog-card-details');
+  await click(page.getByRole('button', { name: /Lightly Played price history/ }));
+  await expect(page.getByLabel(/Price chart with \d+ daily observations/).first()).toBeVisible();
+  await shot('catalog-condition');
+  await click(page.getByRole('button', { name: 'Close card details' }));
+  await click(page.getByRole('tab', { name: 'Sets', exact: true }));
+  await expect(page.getByText(/\d+ print runs/)).toBeVisible();
+  await shot('catalog-sets');
+}
+
+// A clipped screenshot can briefly resize a Chromium recording. Give the still its own page.
+test('condition comparison (desktop)', async ({ page }) => {
+  test.skip(!captureKinds.has('screenshots') || !selectedViewportKeys.has('desktop'));
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await examples.isolate(page);
+  await page.goto('/market?view=browse&q=Charizard&condition=Near%20Mint');
+  await charizardMover(page).click();
+  await page.getByRole('button', { name: 'Open Charizard card details', exact: true }).click();
+  await expect(page.getByRole('button', { name: /Damaged price history/ })).toBeVisible();
+  await waitForVisualReady(page);
+  // Capture the card and its five prices before the history section starts.
+  const heading = (await page.getByRole('heading', { name: 'Charizard', exact: true }).boundingBox())!;
+  const history = (await page.getByText('Market history', { exact: true }).boundingBox())!;
+  const close = (await page.getByRole('button', { name: 'Close card details' }).boundingBox())!;
+  const path = resolve(screenshotsDirectory, 'binderledger-condition-comparison-desktop.png');
+  await page.screenshot({ path, clip: {
+    x: heading.x - 16, y: heading.y - 16,
+    width: close.x + close.width - heading.x + 32, height: history.y - heading.y - 10,
+  } });
+  captured.screenshots.push({ name: 'condition-comparison', path: artifactPath(path), viewport: 'desktop' });
 });
 
-async function captureScreenshot(
-  page: Page,
-  viewport: DemoViewport,
-  name: string,
-  prepare: () => Promise<void>,
-) {
-  await prepare();
-  await waitForVisualReady(page);
-  await hidePointer(page);
-  const filename = `binderledger-${name}-${viewport.key}.png`;
-  const outputPath = resolve(screenshotsDirectory, filename);
-  await page.screenshot({ fullPage: false, path: outputPath });
-  captured.screenshots.push({ name, path: artifactPath(outputPath), viewport: viewport.key });
+function charizardMover(page: Page) {
+  return page.getByRole('button', { name: /^Charizard, Base Set, Holofoil\. Near Mint\./ });
 }
 
-async function recordVideo(
-  browser: Browser,
-  viewport: DemoViewport,
-  name: string,
-  flow: (page: Page) => Promise<void>,
-) {
-  const context = await browser.newContext({
-    ...contextOptions(viewport),
-    recordVideo: {
-      dir: videosDirectory,
-      size: { height: viewport.height, width: viewport.width },
-    },
-  });
-  const page = await context.newPage();
-  const video = page.video();
-  if (!video) throw new Error('Playwright did not initialize video recording.');
-
-  await flow(page);
-  await waitForVisualReady(page);
-  await page.close();
-  await context.close();
-
-  const filename = `binderledger-${name}-${viewport.key}.webm`;
-  const outputPath = resolve(videosDirectory, filename);
-  const originalPath = await video.path();
-  await video.saveAs(outputPath);
-  if (resolve(originalPath) !== outputPath) rmSync(originalPath, { force: true });
-  captured.videos.push({ name, path: artifactPath(outputPath), viewport: viewport.key });
+async function market({ page, click, shot }: Tour) {
+  await page.goto('/market?period=1m&condition=Near%20Mint');
+  await expect(page.getByRole('heading', { name: 'Market breadth' })).toBeVisible();
+  await shot('market-overview');
+  await click(page.getByRole('tab', { name: /^Sets\./ }));
+  await expect(page.getByText('Set rankings', { exact: true })).toBeVisible();
+  await shot('market-set-rankings');
+  await click(page.getByRole('tab', { name: /^Cards\./ }));
+  const search = page.getByPlaceholder('Search card, number, or set');
+  await click(search);
+  await search.fill('Charizard');
+  await search.blur();
+  await expect(page.getByText('Card movement', { exact: true })).toBeVisible();
+  await click(charizardMover(page));
+  const open = page.getByRole('button', { name: 'Open Charizard card details', exact: true });
+  await expect(open).toBeVisible();
+  await expect(page.getByLabel(/Price chart with \d+ daily observations/).first()).toBeVisible();
+  await open.evaluate((element) => element.scrollIntoView({ block: 'center', behavior: 'smooth' }));
+  await shot('market-card-movers');
+  await click(open);
+  await expect(page.getByRole('heading', { name: 'Charizard', exact: true })).toBeVisible();
+  await shot('market-card-details');
+  const year = page.getByRole('dialog').getByRole('tab', { name: '1Y', exact: true });
+  await click(year);
+  await expect(page.getByRole('dialog').getByLabel(/Price chart with \d{3,} daily observations/)).toBeVisible();
+  await page.getByText('Market history', { exact: true }).evaluate((element) =>
+    element.scrollIntoView({ block: 'start', behavior: 'smooth' }));
+  await shot('market-year');
 }
 
-async function openCatalog(page: Page) {
-  await page.goto('/', { waitUntil: 'domcontentloaded' });
-  await expect(page.getByText('Card catalog')).toBeVisible();
-  await expect(catalogCard(page)).toBeVisible();
-  await waitForVisualReady(page);
+async function collection({ page, viewport, click, shot }: Tour) {
+  await page.goto('/collection?folder=1');
+  const charizard = page.getByRole('button', { name: /^Charizard, / });
+  await expect(charizard).toBeVisible();
+  await shot('collection');
+  await click(charizard);
+  const viewer = page.getByTestId('collection-card-viewer');
+  await expect(viewer).toBeVisible();
+  await shot('collection-card');
+  const touch = viewport.isMobile ? await page.context().newCDPSession(page) : null;
+  for (const card of ['Blastoise', 'Venusaur']) {
+    if (touch) {
+      const box = (await viewer.boundingBox())!;
+      const start = { x: box.x + box.width * 0.76, y: box.y + box.height / 2 };
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [start] });
+      for (let step = 1; step <= 12; step++) {
+        const point = { ...start, x: start.x - step * box.width / 23 };
+        await touch.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [point] });
+        await pause(page, 18);
+      }
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    } else {
+      await click(page.getByRole('button', { name: 'Next card' }));
+    }
+    await expect(page.getByRole('heading', { name: card, exact: true })).toBeVisible();
+    await shot(`collection-${card.toLowerCase()}`);
+  }
+  await click(page.getByRole('button', { name: 'Edit card' }));
+  await expect(page.getByRole('textbox', { name: 'Quantity' })).toBeVisible();
+  await shot('collection-editor');
 }
 
-async function openMarket(page: Page) {
-  await page.goto('/market', { waitUntil: 'domcontentloaded' });
-  await expect(page.getByRole('heading', { name: 'Daily movers', exact: true })).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'Market breadth', exact: true })).toBeVisible();
-  await waitForVisualReady(page);
-}
-
-function marketCategory(page: Page, label: 'Cards' | 'Sets') {
-  return page.getByRole('tab', { name: new RegExp(`^${label}\\.`) });
-}
-
-function marketMover(page: Page) {
-  return page.getByRole('button', { name: /\. Change .+%$/ });
-}
-
-function catalogCard(page: Page) {
-  return page.getByRole('button', { name: /^Open .+, .+, .+, / }).first();
+async function scan({ page, click, shot, examples }: Tour) {
+  const file = await page.request.get(examples.pikachu.imageUrl);
+  if (!file.ok()) throw new Error('Missing Pikachu scan example');
+  await page.goto('/scan');
+  const choose = page.waitForEvent('filechooser');
+  await click(page.getByRole('button', { name: 'Choose card front photo' }));
+  await (await choose).setFiles({ name: 'Pikachu.jpg', mimeType: 'image/jpeg', buffer: await file.body() });
+  await shot('scan-front');
+  await click(page.getByRole('button', { name: 'Match card', exact: true }));
+  const confirm = page.getByRole('button', { name: 'Confirm Pikachu, Unlimited, Normal' });
+  await expect(confirm).toBeVisible();
+  await shot('scan-match');
+  await click(confirm);
+  await expect(page.getByRole('button', { name: 'Add to Collection', exact: true })).toBeVisible();
+  await shot('scan-review');
 }
 
 function contextOptions(viewport: DemoViewport) {
   return {
+    serviceWorkers: 'block' as const,
     deviceScaleFactor: 1,
     hasTouch: viewport.isMobile,
     isMobile: viewport.isMobile,
@@ -249,7 +273,8 @@ async function waitForVisualReady(page: Page) {
             );
           })
           .every((image) => image.complete && image.naturalWidth > 0),
-      { timeout: 15_000 },
+      undefined,
+      { timeout: 8_000 },
     )
     .catch(() => undefined);
   await pause(page, 350);
@@ -365,16 +390,6 @@ async function installPointer(page: Page, viewport: DemoViewport) {
       ? ''
       : '<svg viewBox="0 0 24 28" aria-hidden="true"><path d="M3 2.75v19.2l5.58-5.23 3 7.17 3.18-1.34-2.88-6.9h7.87L3 2.75Z" fill="#fff" stroke="#050505" stroke-width="1.65" stroke-linejoin="round"/></svg>';
   }, viewport.isMobile);
-}
-
-async function smoothScrollBy(page: Page, top: number, pauseMilliseconds: number) {
-  await page.evaluate((distance) => window.scrollBy({ behavior: 'smooth', top: distance }), top);
-  await pause(page, pauseMilliseconds);
-}
-
-async function smoothScrollToTop(page: Page, pauseMilliseconds: number) {
-  await page.evaluate(() => window.scrollTo({ behavior: 'smooth', top: 0 }));
-  await pause(page, pauseMilliseconds);
 }
 
 async function pause(page: Page, milliseconds: number) {

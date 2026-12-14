@@ -149,3 +149,6 @@ migrations, and approved production imports go through HomeOps.
 Read `README.md`, this file, `docs/architecture.md`, and
 `docs/provider-api-policy.md`. Treat the configured API host as production
 infrastructure unless the project owner explicitly changes that boundary.
+
+For a portfolio refresh, start with the [Phlosion handoff](showcase-media.md#phlosion-handoff).
+It identifies the approved gallery, its local archive and the matching media keys.

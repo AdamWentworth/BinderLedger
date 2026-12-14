@@ -2,7 +2,7 @@ module github.com/AdamWentworth/BinderLedger
 
 go 1.26.0
 
-toolchain go1.26.11
+toolchain go1.26.12
 
 require (
 	github.com/jackc/pgx/v5 v5.9.2

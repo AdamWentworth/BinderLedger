@@ -45,6 +45,8 @@ resource-conscious self-hosted deployment.
 
 - **Exact-printing catalog** — distinguish edition, finish, language, set, and
   market condition instead of collapsing cards by name.
+- **Personal collection** — organize cards in folders, edit individual copies,
+  and compare value changes by folder or across the collection.
 - **Universal Expo client** — one responsive codebase for web, iOS, and
   Android, including native camera capture.
 - **Condition-aware markets** — preserve NM, LP, MP, HP, and Damaged history,
@@ -53,8 +55,8 @@ resource-conscious self-hosted deployment.
   at a selected condition.
 - **Assisted recognition** — combine perspective correction, image features,
   and OCR to rank verified card candidates.
-- **Quota-aware ingestion** — cache responses, resume interrupted collection,
-  upsert idempotently, and stay inside configured provider budgets.
+- **Quota-aware pricing** — prioritize owned cards, pace requests across the
+  billing cycle, and recover interrupted market updates from saved prices.
 - **Small-server operations** — constrained Docker services, health checks,
   scheduled backups, and commit-addressed deployments.
 
@@ -91,7 +93,7 @@ instructions live in the [showcase-media guide](docs/showcase-media.md).
 | API | Go 1.26, `net/http`, pgx | Catalog rules, market views, watchlists, scans, JSON contracts |
 | Database | PostgreSQL 17 | Catalog, printings, observations, watchlists, scans |
 | Vision | Python, OpenCV, Tesseract | Perspective correction, feature matching, OCR, candidate ranking |
-| Collection | Node.js and Go workers | Provider collection, normalization, refresh jobs |
+| Pricing | Go workers | Offline imports, scheduled price refreshes, quota tracking, market summaries |
 | Delivery | Docker Compose, GitHub Actions, systemd | Verification, local image builds, migrations, timers, backups |
 
 <!-- markdownlint-enable MD013 -->
@@ -438,7 +440,7 @@ in the private HomeOps repository rather than this public application repo.
 
 ## 🧭 Roadmap
 
-- Add accounts, named collections, and editing for owned cards.
+- Add accounts and isolate each owner's collections.
 - Introduce isolated staging before destructive or multi-user workflows.
 - Expand recognition evaluation with trustworthy real-device photographs.
 - Resolve provider-plan and image-rights requirements before wider release.

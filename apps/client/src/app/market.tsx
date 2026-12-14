@@ -1,7 +1,7 @@
-import { keepPreviousData, useQuery } from '@tanstack/react-query';
-import { router, useLocalSearchParams } from 'expo-router';
-import { useDeferredValue, useState } from 'react';
-import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
+import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
+import { useCallback, useDeferredValue, useState } from 'react';
+import { ActivityIndicator, AppState, Platform, StyleSheet, Text, View } from 'react-native';
 
 import { CardDetailModal } from '@/components/card-detail-modal';
 import { DailyMoversPreview } from '@/components/daily-movers-preview';
@@ -48,6 +48,22 @@ export default function MarketScreen() {
 }
 
 function Market() {
+  const client = useQueryClient();
+  // Tabs stay mounted between visits, including across an overnight price import.
+  useFocusEffect(useCallback(() => {
+    function refreshStalePrices() {
+      for (const queryKey of [['market'], [...collectionKey, 'movements']]) {
+        void client.refetchQueries({ queryKey, type: 'active', stale: true }, { cancelRefetch: false });
+      }
+    }
+    refreshStalePrices();
+    if (Platform.OS === 'web') return;
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active') refreshStalePrices();
+    });
+    return () => subscription.remove();
+  }, [client]));
+
   const params = useLocalSearchParams<{
     scope?: string; view?: string; period?: string; rank?: string; direction?: string;
     edition?: string; condition?: string; trendCondition?: string; set?: string; q?: string;

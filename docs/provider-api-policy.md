@@ -65,6 +65,12 @@ capacity to the oldest catalog data. Scheduled runs share the available quota
 across the remaining billing days, up to the existing daily cap. Historical
 backfills append or update observations by variant and date.
 
+The worker uses JustTCG's UTC update date for the current price. If the
+timestamp is missing or in the future, it uses the latest history point
+when that price matches, or the fetch date otherwise. The fetch time still
+controls rotation. Daily movers compare the latest quote day with the last
+price available before that day.
+
 - [Rate limits](https://justtcg.com/docs/rate-limits)
 - [Pricing and plan limits](https://justtcg.com/pricing)
 - [Commercial use guidelines](https://justtcg.com/docs/commercial-use)

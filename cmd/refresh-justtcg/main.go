@@ -746,6 +746,8 @@ func observationsForVariant(
 ) (map[string]priceObservation, int, error) {
 	observations := make(map[string]priceObservation, len(variant.PriceHistory)+1)
 	historicalCount := 0
+	var latest priceObservation
+	fetchDay := dayStart(observedAt)
 	for _, point := range variant.PriceHistory {
 		if point.Price == nil {
 			continue
@@ -753,21 +755,30 @@ func observationsForVariant(
 		if *point.Price < 0 {
 			return nil, 0, fmt.Errorf("variant %s has a negative historical price", variant.ID)
 		}
-		observedAt := parseUnixTime(point.Timestamp)
-		if observedAt == nil {
+		pointTime := parseUnixTime(point.Timestamp)
+		if pointTime == nil {
 			continue
 		}
-		date := observedAt.Format(time.DateOnly)
-		key := storedID + "\x00" + date
-		observations[key] = priceObservation{
-			VariantID:  storedID,
-			ObservedOn: dayStart(*observedAt),
-			Price:      *point.Price,
+		day := dayStart(*pointTime)
+		if day.After(fetchDay) {
+			continue
+		}
+		observation := priceObservation{VariantID: storedID, ObservedOn: day, Price: *point.Price}
+		observations[storedID+"\x00"+day.Format(time.DateOnly)] = observation
+		if !day.Before(latest.ObservedOn) {
+			latest = observation
 		}
 		historicalCount++
 	}
 	if variant.Price != nil {
-		currentDay := dayStart(observedAt)
+		// A refresh after midnight often repeats yesterday's closing quote.
+		// Dating it by fetch time would make the next daily comparison flat.
+		currentDay := fetchDay
+		if updated := parseUnixTime(variant.LastUpdated); updated != nil && !updated.After(observedAt) {
+			currentDay = dayStart(*updated)
+		} else if !latest.ObservedOn.IsZero() && latest.Price == *variant.Price {
+			currentDay = latest.ObservedOn
+		}
 		key := storedID + "\x00" + currentDay.Format(time.DateOnly)
 		observations[key] = priceObservation{
 			VariantID:  storedID,

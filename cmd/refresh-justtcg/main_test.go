@@ -273,6 +273,59 @@ func TestObservationsForVariantPreservesHistoryAndCurrentPrice(t *testing.T) {
 	}
 }
 
+func TestObservationsForVariantUsesQuoteDayAcrossMidnight(t *testing.T) {
+	// The scheduled refresh runs just after midnight UTC, after the provider's close.
+	fetched := time.Date(2026, 12, 14, 0, 31, 0, 0, time.UTC)
+	quoted := fetched.Add(-2 * time.Hour)
+	before, current := 172.87, 183.06
+	for _, tc := range []struct {
+		name        string
+		lastUpdated int64
+		history     bool
+		wantDay     string
+	}{
+		{"already in history", quoted.Unix(), true, "2026-12-13"},
+		{"no current history point", quoted.Unix(), false, "2026-12-13"},
+		{"missing timestamp with matching history", 0, true, "2026-12-13"},
+		{"future timestamp without matching history", fetched.AddDate(0, 0, 1).Unix(), false, "2026-12-14"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			variant := providerVariant{Price: &current, LastUpdated: tc.lastUpdated,
+				PriceHistory: []providerPricePoint{{Price: &before, Timestamp: quoted.AddDate(0, 0, -1).Unix()}}}
+			if tc.history {
+				variant.PriceHistory = append(variant.PriceHistory, providerPricePoint{Price: &current, Timestamp: quoted.Unix()})
+			}
+			points, _, err := observationsForVariant("v", variant, fetched)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(points) != 2 || points["v\x002026-12-12"].Price != before || points["v\x00"+tc.wantDay].Price != current {
+				t.Fatalf("unexpected quote dates or prices: %+v", points)
+			}
+		})
+	}
+}
+
+func TestObservationsForVariantKeepsNewUnchangedQuote(t *testing.T) {
+	fetched := time.Date(2026, 12, 14, 0, 31, 0, 0, time.UTC)
+	price := 45.0
+	variant := providerVariant{
+		Price:       &price,
+		LastUpdated: fetched.Add(-time.Minute).Unix(),
+		PriceHistory: []providerPricePoint{
+			{Price: &price, Timestamp: fetched.Add(-24 * time.Hour).Unix()},
+			{Price: &price, Timestamp: fetched.Add(24 * time.Hour).Unix()},
+		},
+	}
+	points, _, err := observationsForVariant("v", variant, fetched)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(points) != 2 || points["v\x002026-12-13"].Price != price || points["v\x002026-12-14"].Price != price {
+		t.Fatalf("expected two genuine quote days: %+v", points)
+	}
+}
+
 func TestObservationsForVariantRejectsNegativeHistory(t *testing.T) {
 	price := -1.0
 	_, _, err := observationsForVariant("stored-variant", providerVariant{

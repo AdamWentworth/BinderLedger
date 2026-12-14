@@ -33,6 +33,8 @@ test('previews both scopes from Market Overview and opens the matching daily lis
       edition: 'First Edition', printing: 'First Edition Holofoil', finish: 'Holofoil', language: 'English' }],
   };
   let ownedRequests = 0;
+  let imported = false;
+  await page.clock.install();
   await page.route('**/api/**', async (route) => {
     const url = new URL(route.request().url());
     const period = url.searchParams.get('period');
@@ -48,7 +50,7 @@ test('previews both scopes from Market Overview and opens the matching daily lis
     } else if (url.pathname === '/api/market/movements') {
       const condition = url.searchParams.get('condition');
       const direction = url.searchParams.get('direction');
-      const movements = condition === 'Damaged' ? [jolteon] : direction === 'decliners' ? [marketDrop] : [flareon, jolteon];
+      const movements = !imported ? [] : condition === 'Damaged' ? [jolteon] : direction === 'decliners' ? [marketDrop] : [flareon, jolteon];
       json = { period, condition, direction, rank: 'amount', movements, total: movements.length, offset: 0, limit: Number(url.searchParams.get('limit')) };
     } else if (url.pathname.startsWith('/api/market/variants/')) {
       return route.fulfill({ status: 404 });
@@ -76,6 +78,11 @@ test('previews both scopes from Market Overview and opens the matching daily lis
   await expect(scope).toHaveCount(1);
   await expect(category.getByRole('tab', { name: /^Overview/, selected: true })).toBeVisible();
   await expect(widget.getByRole('heading', { name: 'Daily movers' })).toBeVisible();
+  await expect(widget.getByText('No daily gainers in the tracked market.')).toBeVisible();
+  await page.getByRole('tab', { name: 'Catalog', exact: true }).tap();
+  imported = true;
+  await page.clock.fastForward(6 * 60_000);
+  await marketTab.tap();
   const leading = widget.getByRole('button', { name: /View Flareon, Jungle, Lightly Played/ });
   await expect(widget.getByText(/All raw conditions/)).toBeVisible();
   await expect(leading.getByText('$150.00', { exact: true })).toBeVisible();

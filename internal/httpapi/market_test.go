@@ -130,4 +130,13 @@ func exerciseAllConditionMovements(t *testing.T, pool *pgxpool.Pool, handler htt
 		len(overview.Gainers) == 0 || overview.Gainers[0].Condition != "Lightly Played" {
 		t.Fatalf("set averages or exact chart choices are incorrect: %+v", overview)
 	}
+
+	// A cent on a $1,000 card rounds to 0.00% but is still a price move.
+	seed(`UPDATE market_variant_movements
+		SET start_price = 1000, end_price = 1000.01, change_amount = 0.01, change_percent = 0
+		WHERE variant_id = $1 || '-holo'`, fixture)
+	page = read("&condition=all&direction=gainers")
+	if page.Total != 4 || len(page.Movements) != 4 || page.Movements[3].ChangeAmount != 0.01 {
+		t.Fatalf("missing one-cent gainer: %+v", page)
+	}
 }

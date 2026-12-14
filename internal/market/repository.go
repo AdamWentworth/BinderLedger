@@ -372,7 +372,7 @@ func (repository *Repository) Overview(ctx context.Context, filter OverviewFilte
 		return movers[i].ChangeAmount > movers[j].ChangeAmount
 	})
 	for _, mover := range movers {
-		if mover.ChangePercent > 0 && len(overview.Gainers) < filter.Limit {
+		if mover.ChangeAmount > 0 && len(overview.Gainers) < filter.Limit {
 			overview.Gainers = append(overview.Gainers, mover)
 		}
 	}
@@ -383,7 +383,7 @@ func (repository *Repository) Overview(ctx context.Context, filter OverviewFilte
 		return movers[i].ChangeAmount < movers[j].ChangeAmount
 	})
 	for _, mover := range movers {
-		if mover.ChangePercent < 0 && len(overview.Losers) < filter.Limit {
+		if mover.ChangeAmount < 0 && len(overview.Losers) < filter.Limit {
 			overview.Losers = append(overview.Losers, mover)
 		}
 	}
@@ -519,8 +519,8 @@ func (repository *Repository) Movements(ctx context.Context, filter MovementFilt
 		  )
 		  AND (
 			$6 = 'all'
-			OR ($6 = 'gainers' AND movement.change_percent > 0)
-			OR ($6 = 'decliners' AND movement.change_percent < 0)
+			OR ($6 = 'gainers' AND movement.change_amount > 0)
+			OR ($6 = 'decliners' AND movement.change_amount < 0)
 		  )
 		ORDER BY
 			CASE WHEN $6 = 'all' AND $7 = 'amount' THEN abs(movement.change_amount) END DESC,
@@ -693,9 +693,9 @@ func summarize(asOf string, movers []Mover) Summary {
 		amounts = append(amounts, mover.ChangeAmount)
 		percents = append(percents, mover.ChangePercent)
 		switch {
-		case mover.ChangePercent > 0:
+		case mover.ChangeAmount > 0:
 			summary.RisingVariants++
-		case mover.ChangePercent < 0:
+		case mover.ChangeAmount < 0:
 			summary.FallingVariants++
 		default:
 			summary.UnchangedVariants++

@@ -39,20 +39,33 @@ describe('resolveCaptureProxyRequest', () => {
     expect(result.target.searchParams.get('condition')).toBe('Near Mint');
   });
 
-  it('allows approved dynamic image and history paths', () => {
-    const image = resolveCaptureProxyRequest(
-      'HEAD',
-      new URL('/api/catalog/images/card--unlimited--normal--english.jpg', captureOrigin),
-      apiOrigin,
-    );
-    const history = resolveCaptureProxyRequest(
-      'GET',
-      new URL('/api/market/variants/variant_123/history?period=1m', captureOrigin),
-      apiOrigin,
-    );
+  it('keeps URL-like search text in the query and leaves the configured origin unchanged', () => {
+    const api = parseCaptureAPIOrigin('https://api.example.test:8443');
+    const request = new URL('/api/catalog/cards', captureOrigin);
+    const search = 'https://reference.example.test/cards?q=Sun & Moon#1';
+    request.searchParams.set('q', search);
 
-    expect(image.status).toBe('ok');
-    expect(history.status).toBe('ok');
+    const result = resolveCaptureProxyRequest('GET', request, api);
+
+    expect(result.status).toBe('ok');
+    if (result.status !== 'ok') return;
+    expect(result.target.origin).toBe('https://api.example.test:8443');
+    expect(result.target.pathname).toBe('/api/catalog/cards');
+    expect([...result.target.searchParams]).toEqual([['q', search]]);
+    expect(api.href).toBe('https://api.example.test:8443/');
+  });
+
+  it.each([
+    ['HEAD', '/api/catalog/images/card--unlimited--normal--english.jpg'],
+    ['GET', '/api/market/variants/variant_123/history?period=1m'],
+    ['GET', '/api/catalog/sets/base1/pricing?period=1m'],
+  ])('keeps %s %s on the configured API', (method, path) => {
+    const result = resolveCaptureProxyRequest(method, new URL(path, captureOrigin), apiOrigin);
+
+    expect(result.status).toBe('ok');
+    if (result.status !== 'ok') return;
+    expect(result.method).toBe(method);
+    expect(result.target.href).toBe(apiOrigin.origin + path);
   });
 
   it.each(['POST', 'PUT', 'PATCH', 'DELETE'])('rejects the mutation method %s', (method) => {

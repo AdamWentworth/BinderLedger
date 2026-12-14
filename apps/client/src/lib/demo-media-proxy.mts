@@ -41,7 +41,9 @@ export function resolveCaptureProxyRequest(
   const route = captureProxyRoute(requestURL.pathname);
   if (!route) return { status: 'not-found' };
 
-  const target = new URL(route.pathname, apiOrigin);
+  // Only the configured API supplies the protocol, host and port.
+  const target = new URL(apiOrigin.origin);
+  target.pathname = route.pathname;
   const seenParameters = new Set<string>();
   for (const [name, value] of requestURL.searchParams) {
     if (

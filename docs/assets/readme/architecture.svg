@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="518" viewBox="0 0 1120 518" role="img" aria-labelledby="title desc">
+  <title id="title">How BinderLedger serves a collection</title>
+  <desc id="desc">The Expo client talks to the Go API, which reads and writes PostgreSQL. The scheduler refreshes prices from JustTCG. A separate vision worker claims scan jobs from PostgreSQL and returns ranked candidates. Card photos live in private storage.</desc>
+
+  <rect width="1120" height="518" rx="22" fill="#07192f"/>
+  <g font-family="Segoe UI, Arial, sans-serif" text-anchor="middle" fill="#f2f7ff">
+    <g fill="#112e50" stroke="#305d88" stroke-width="1.5">
+      <rect x="32" y="66" width="250" height="132" rx="15"/>
+      <rect x="411" y="66" width="268" height="132" rx="15"/>
+      <rect x="811" y="66" width="277" height="132" rx="15" fill="#123e5a" stroke="#56bfff"/>
+      <rect x="32" y="318" width="250" height="132" rx="15" fill="#0d243e" stroke-dasharray="6 5"/>
+      <rect x="411" y="318" width="268" height="132" rx="15"/>
+      <rect x="811" y="318" width="277" height="132" rx="15"/>
+    </g>
+    <g fill="none" stroke="#91cafa" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M295 132H398 M306 125l-11 7 11 7 M387 125l11 7-11 7"/>
+      <path d="M692 132H798 M703 125l-11 7 11 7 M787 125l11 7-11 7"/>
+      <path d="M295 384H398 M306 377l-11 7 11 7 M387 377l11 7-11 7"/>
+      <path d="M950 212V304 M943 223l7-11 7 11 M943 293l7 11 7-11"/>
+      <path d="M625 306V259Q625 245 639 245H831Q845 245 845 231V211 M838 222l7-11 7 11"/>
+    </g>
+    <g font-size="16" font-weight="600" fill="#b7d2eb">
+      <text x="346" y="115">HTTP</text>
+      <text x="745" y="115">SQL</text>
+      <text x="346" y="367">Batch</text>
+      <text x="723" y="230">Quotes</text>
+      <text x="966" y="251" text-anchor="start">Jobs and</text>
+      <text x="966" y="273" text-anchor="start">matches</text>
+    </g>
+    <g font-size="15" font-weight="700" letter-spacing="2.2">
+      <text x="157" y="44" fill="#54c5ff">CLIENT</text>
+      <text x="545" y="44" fill="#54c5ff">APPLICATION</text>
+      <text x="950" y="44" fill="#54c5ff">DATA</text>
+      <text x="157" y="296" fill="#ffc65f">EXTERNAL</text>
+      <text x="545" y="296" fill="#56e0c1">SCHEDULED</text>
+      <text x="880" y="296" fill="#56e0c1">WORKER</text>
+    </g>
+    <g font-size="26" font-weight="700">
+      <text x="157" y="111">Expo</text>
+      <text x="545" y="111">Go API</text>
+      <text x="950" y="111">PostgreSQL</text>
+      <text x="157" y="363">JustTCG</text>
+      <text x="545" y="363">Go collector</text>
+      <text x="950" y="363">Python vision</text>
+    </g>
+    <g font-size="19" fill="#c0d5eb">
+      <text x="157" y="145">Web and mobile</text>
+      <text x="157" y="171">Camera and review</text>
+      <text x="545" y="145">Catalog and collection</text>
+      <text x="545" y="171">Valuations and scans</text>
+      <text x="950" y="145">Copies and printings</text>
+      <text x="950" y="171">History and summaries</text>
+      <text x="157" y="397">Market prices</text>
+      <text x="157" y="423">and price history</text>
+      <text x="545" y="397">Prioritize owned cards</text>
+      <text x="545" y="423">Enforce request limits</text>
+      <text x="950" y="397">OpenCV and OCR</text>
+      <text x="950" y="423">Rank up to 3 matches</text>
+    </g>
+    <text x="560" y="491" font-size="18" fill="#aac6e3">Browsing reads stored prices. The collector runs on a separate schedule.</text>
+  </g>
+</svg>

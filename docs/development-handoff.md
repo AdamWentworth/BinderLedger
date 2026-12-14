@@ -97,7 +97,7 @@ testing schema changes, authentication, catalog editing, or destructive flows.
 ## Optional Backend Work
 
 Use an isolated database for backend work. The Windows workflow below runs
-Go and PostgreSQL natively. The root README also describes the Compose setup
+Go and PostgreSQL natively. See the [isolated Compose setup](developer-guide.md#optional-isolated-full-stack)
 for development that needs the vision worker.
 
 ### Native Windows development

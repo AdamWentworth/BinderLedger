@@ -7,7 +7,9 @@ ask the user to confirm the result. Condition assessment is a later, separate
 prediction that uses both sides and never presents itself as a professional
 grade.
 
-The first release should run locally without a paid vision API.
+The [deployed matcher](../services/vision/binderledger_vision/matcher.py)
+runs locally. The [scan workflow test](../apps/client/e2e/scan-collection.spec.ts)
+checks that adding a copy requires confirmation first.
 
 ## Components
 
@@ -22,7 +24,10 @@ The first release should run locally without a paid vision API.
 Redis, a message broker, and a vector database are unnecessary at the current
 catalog size. PostgreSQL row locking is enough for the initial job queue.
 
-## Recognition Stages
+## Recognition design
+
+The following stages describe the target pipeline. The delivery plan below
+separates the working baseline from proposed evaluation and model changes.
 
 1. **Normalize the photograph.** Detect the four card edges, correct perspective,
    rotate to portrait, crop the border, and normalize brightness and size.
@@ -57,13 +62,13 @@ catalog size. PostgreSQL row locking is enough for the initial job queue.
 ### 2. Classical Vision Baseline - Implemented
 
 - `services/vision` uses OpenCV and Tesseract in its deployed container.
-- Build and cache reference features whenever catalog images change. The worker
-  currently loads all 780 verified catalog printings.
-- Add scan job and candidate tables plus worker claim/complete operations.
-- Return ranked candidates to the Expo review screen.
-- Process one scan at a time. End-to-end latency includes the three-second queue
-  polling interval; performance should be remeasured against the complete
-  780-reference cache and realistic phone photographs.
+- The worker builds reference features from verified catalog images. Coverage
+  depends on which references are available in the deployment.
+- PostgreSQL stores jobs and candidates. The worker processes one scan at a time.
+- The Expo client presents ranked candidates for review. Collectors supply
+  condition or grade separately when saving the copy.
+- End-to-end latency includes queue polling. Measure it against the deployed
+  reference set with real phone photographs.
 
 ### 3. Exact Printing Rules - In Progress
 

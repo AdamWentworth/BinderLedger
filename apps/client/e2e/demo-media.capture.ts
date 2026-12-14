@@ -204,8 +204,8 @@ async function openCatalog(page: Page) {
 
 async function openMarket(page: Page) {
   await page.goto('/market', { waitUntil: 'domcontentloaded' });
-  await expect(page.getByText('Edition scope')).toBeVisible();
-  await expect(page.getByText('Top gainers')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Daily movers', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Market breadth', exact: true })).toBeVisible();
   await waitForVisualReady(page);
 }
 
@@ -214,11 +214,11 @@ function marketCategory(page: Page, label: 'Cards' | 'Sets') {
 }
 
 function marketMover(page: Page) {
-  return page.getByRole('button', { name: /current price\. Change/ });
+  return page.getByRole('button', { name: /\. Change .+%$/ });
 }
 
 function catalogCard(page: Page) {
-  return page.getByRole('button', { name: /^Open (?!catalog filters)/ }).first();
+  return page.getByRole('button', { name: /^Open .+, .+, .+, / }).first();
 }
 
 function contextOptions(viewport: DemoViewport) {

@@ -1,4 +1,22 @@
-# Showcase Media Capture
+# Showcase media
+
+[Product tour](../README.md#product-tour) · [Catalog on desktop](assets/readme/catalog-desktop.png) · [Card details on mobile](assets/readme/catalog-card-details-mobile.png) · [Market overview](assets/readme/market-overview-desktop.png)
+
+## What the tour shows
+
+The mobile animations use existing Expo web recordings from August 2026.
+The [market screen](assets/readme/market-trends-desktop.png) and
+[daily mover](assets/readme/daily-movers.png) show the December 2 layout.
+Dates, data coverage and controls reflect those builds.
+
+The [scan and collection illustration](assets/readme/workflow.svg) uses
+the example printing, folder and grade from the
+[review test](../apps/client/e2e/scan-collection.spec.ts).
+The illustration avoids publishing a private scan or collection record.
+The [social preview](assets/readme/social-preview.png) is a 1280 × 640 PNG
+using the project's own branding.
+
+## Capture workflow
 
 BinderLedger includes an opt-in Playwright capture workflow for generating the
 screenshots and short walkthrough videos used by portfolio surfaces such as
@@ -17,7 +35,7 @@ npx playwright install chromium
 npm run capture:demo:media
 ```
 
-Generated media is written to:
+The task replaces the generated content in this directory on each run.
 
 ```text
 apps/client/.artifacts/demo-media/binderledger/
@@ -27,8 +45,7 @@ apps/client/.artifacts/demo-media/binderledger/
 ```
 
 The output directory is intentionally ignored by Git. Review the generated
-media before copying selected assets into either of these versioned showcase
-locations:
+media before copying selected assets into either versioned showcase location.
 
 ```text
 docs/assets/readme/                         # public repository README
@@ -53,7 +70,7 @@ npm run capture:demo:media
 Accepted kinds are `screenshots` and `videos`. Accepted viewports are `desktop`
 and `mobile`.
 
-To use a different API without changing `.env.local`:
+To use a different API without changing `.env.local`, set an override.
 
 ```powershell
 $env:BINDERLEDGER_DEMO_MEDIA_API_URL = "http://<trusted-api-host>:4000"
@@ -61,7 +78,7 @@ npm run capture:demo:media
 ```
 
 To capture an already-running web build, provide its URL and skip the managed
-server:
+server as follows.
 
 ```powershell
 $env:BINDERLEDGER_DEMO_MEDIA_BASE_URL = "http://127.0.0.1:8082"

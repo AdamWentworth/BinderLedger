@@ -1,10 +1,14 @@
 # BinderLedger Architecture
 
-## Shape
+[Product tour](../README.md#product-tour) · [Case study](engineering.md) · [Developer guide](developer-guide.md)
 
-BinderLedger is a universal application for cataloging and valuing legacy
-trading cards. Its first scope is English Pokémon cards from the Wizards of the
-Coast era through the EX era, before Diamond and Pearl.
+![Client, API, database, collector and recognition worker](assets/readme/architecture.svg)
+
+## Components
+
+BinderLedger tracks English Pokémon cards from early Wizards of the Coast
+sets through selected Diamond & Pearl releases. The deployed catalog is
+curated. A new installation starts with an empty database.
 
 - `apps/client`: Expo and React Native application for web, iOS, and Android
 - `cmd/api`: Go JSON API
@@ -12,7 +16,7 @@ Coast era through the EX era, before Diamond and Pearl.
 - `services/vision`: Python/OpenCV/Tesseract image recognition worker
 - `cmd/refresh-justtcg`: scheduled price and history updates for catalog cards
 - `cmd/import-justtcg`: offline importer for archived set files
-- PostgreSQL: cards, print variants, conditions, watchlists, and observations
+- PostgreSQL: cards, print variants, owned copies, folders, watchlists, scans and observations
 
 ## Boundaries
 
@@ -30,12 +34,18 @@ and returns ranked candidates with confidence and evidence. It does not own
 user catalogs or prices. Recognition results remain suggestions that a user
 confirms or edits.
 
-The first personal feature is a local default watchlist. It stores exact card
-printings and set editions rather than condition-specific variants, so the same
-saved item follows the user's NM, LP, MP, HP, or Damaged market preference. The
-watchlist overview composes these identities with existing catalog quality
-rules and market history. Future account work will add ownership and named
-lists without changing the saved-item identities.
+## What identifies a card?
+
+- **Catalog** groups printings by card, edition, finish and language. A raw
+  price history belongs to a specific condition of that printing.
+- **Collection** adds ownership details such as quantity and folder. A copy
+  can have a raw condition or a grader and grade. Collection value uses the
+  matching price when available. Folder covers and order persist in the database.
+- **Watchlist** saves a printing or set edition. The same item follows the
+  collector's selected market condition without duplicating the saved entry.
+
+See the [collection implementation](../internal/collection) and the
+[owned market tests](../internal/httpapi/owned_market_integration_test.go).
 
 ## Data Collection
 
@@ -49,11 +59,11 @@ Automatic set discovery and expansion are retired. The offline Go importer
 can still read saved set files. Restore the database and the existing quota
 ledger together when recovering a deployment.
 
-After an import or current-price refresh, PostgreSQL atomically rebuilds compact
-market-movement snapshots for each supported period and condition. Market
-overview requests aggregate these snapshots instead of repeatedly scanning the
-full observation history; detailed card charts continue to read their exact
-daily observations on demand.
+Each batch commits a pending marker alongside its prices. After ingestion,
+PostgreSQL publishes quality checks and market movement snapshots together.
+The next run can finish an interrupted rebuild using stored observations.
+Overviews aggregate snapshots. Card charts read the daily observations on demand.
+The [case study](engineering.md) covers quote dates, rounding and recovery.
 
 ## Deployment Posture
 
@@ -65,8 +75,8 @@ and targets the private-LAN production API.
 
 The API, vision worker, and static Expo web export run as hardened containers.
 Systemd timers launch the price refresh and backups. GitHub-hosted CI
-builds and scans immutable SHA-tagged GHCR images, then dispatches the approved
-full commit SHA to private HomeOps. HomeOps validates current `main`, verifies
+builds and scans SHA-tagged GHCR images. An operator or configured dispatch
+passes the approved commit SHA to private HomeOps. HomeOps checks `main`, verifies
 the embedded image revisions, resolves immutable digests, and schedules its
 private production runner to apply migrations and complete health checks before
 recording the deployment.

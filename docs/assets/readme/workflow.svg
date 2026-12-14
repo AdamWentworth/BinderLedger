@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="378" viewBox="0 0 1120 378" role="img" aria-labelledby="title desc">
+  <title id="title">From a scan to a saved copy</title>
+  <desc id="desc">An illustrated example from a browser test. Match a scan of Jungle 10/64, confirm the First Edition holofoil printing, then add one PSA 7 copy to the New cards folder.</desc>
+  <defs>
+    <linearGradient id="surface" x2="1" y2="1">
+      <stop stop-color="#102f56"/><stop offset="1" stop-color="#06182d"/>
+    </linearGradient>
+    <linearGradient id="art" x1="0" y1="0" x2="0" y2="1">
+      <stop stop-color="#0d72a0"/><stop offset="1" stop-color="#79f5bc"/>
+    </linearGradient>
+    <g id="card">
+      <rect width="126" height="178" rx="8" fill="#f5bd4d"/>
+      <rect x="5" y="5" width="116" height="168" rx="5" fill="#aeebc7"/>
+      <rect x="13" y="25" width="100" height="79" rx="2" fill="url(#art)"/>
+      <circle cx="81" cy="52" r="15" fill="#fff6b7"/>
+      <path d="M13 78 45 48 78 80 97 63 113 74V104H13Z" fill="#198580"/>
+      <path d="M13 87 29 75 62 93 95 73 113 82V104H13Z" fill="#10565e"/>
+      <path d="M17 15H61M17 121H61M17 134H99M17 144H84M82 164H108" stroke="#256763" stroke-width="5" stroke-linecap="round"/>
+      <circle cx="104" cy="15" r="5" fill="#218767"/>
+      <path d="M28 29 31 39 41 42 31 45 28 55 25 45 15 42 25 39Z" fill="white"/>
+    </g>
+    <g id="tick" fill="none" stroke="#082744" stroke-width="3" stroke-linecap="round">
+      <circle r="13" fill="#55e4b5" stroke="none"/><path d="m-6 0 4 4 8-9"/>
+    </g>
+  </defs>
+  <rect width="1120" height="378" rx="20" fill="url(#surface)"/>
+  <g fill="none" stroke="#335b82" stroke-width="1.5">
+    <path d="M348 32V346M746 32V346"/>
+    <path d="M275 54H313l-8-7m8 7-8 7M683 54H720l-8-7m8 7-8 7" stroke="#83bdea" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+  <g font-family="Segoe UI, Arial, sans-serif" fill="#f5f9ff">
+    <g font-size="16" font-weight="700" letter-spacing="2.2" fill="#7ad5ff">
+      <text x="35" y="60">01 / SCAN</text>
+      <text x="380" y="60">02 / CONFIRM</text>
+      <text x="780" y="60">03 / COLLECTION</text>
+    </g>
+    <use href="#card" x="111" y="102" transform="rotate(-6 174 191)"/>
+    <path d="M78 113V90H101M247 90H270V113M270 267V290H247M101 290H78V267" stroke="#8cdcff" fill="none" stroke-linecap="round" stroke-width="4"/>
+    <path d="M70 194H278" stroke="#55fbc8" stroke-width="9" opacity=".24"/>
+    <path d="M70 194H278" stroke="#a1ffed" stroke-width="2"/>
+    <rect x="380" y="100" width="333" height="92" rx="12" fill="#11434d" stroke="#55e4b5" stroke-width="2"/>
+    <use href="#card" transform="translate(396 112) scale(.38)"/>
+    <text x="459" y="140" font-size="21" font-weight="700">First Edition</text>
+    <text x="459" y="168" font-size="18" fill="#bfe8de">Holofoil · English</text>
+    <use href="#tick" x="685" y="146"/>
+    <rect x="380" y="204" width="333" height="76" rx="12" fill="#132f4d" stroke="#325577"/>
+    <use href="#card" transform="translate(401 215) scale(.30)" opacity=".68"/>
+    <text x="459" y="239" font-size="20" font-weight="600" fill="#bdd1e8">Unlimited</text>
+    <text x="459" y="263" font-size="17" fill="#9bb6d2">Holofoil · English</text>
+    <path d="M781 121Q781 104 798 104H875L902 126H1068Q1086 126 1086 144V258Q1086 278 1066 278H801Q781 278 781 258Z" fill="#1a5683"/>
+    <rect x="781" y="147" width="305" height="131" rx="14" fill="#1c426d" stroke="#417caa"/>
+    <text x="803" y="190" font-size="25" font-weight="700">New cards</text>
+    <text x="804" y="239" fill="#cce3ff" font-size="20">1 copy</text>
+    <rect x="900" y="213" width="82" height="36" rx="8" fill="#0c2846"/>
+    <text x="941" y="238" font-size="19" font-weight="700" text-anchor="middle" fill="#ffcb61">PSA 7</text>
+    <use href="#tick" x="1053" y="182"/>
+    <g text-anchor="middle" font-size="21" font-weight="600">
+      <text x="174" y="334">Jungle · 10/64</text>
+      <text x="547" y="334">Choose the printing</text>
+      <text x="934" y="334">Record the grade</text>
+    </g>
+  </g>
+</svg>

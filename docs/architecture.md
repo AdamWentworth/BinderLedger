@@ -10,7 +10,8 @@ Coast era through the EX era, before Diamond and Pearl.
 - `cmd/api`: Go JSON API
 - `cmd/migrate`: embedded PostgreSQL migrations
 - `services/vision`: Python/OpenCV/Tesseract image recognition worker
-- `tools/justtcg-audit`: JustTCG discovery and historical collection utility
+- `cmd/refresh-justtcg`: scheduled price and history updates for catalog cards
+- `cmd/import-justtcg`: offline importer for archived set files
 - PostgreSQL: cards, print variants, conditions, watchlists, and observations
 
 ## Boundaries
@@ -38,19 +39,15 @@ lists without changing the saved-item identities.
 
 ## Data Collection
 
-The JustTCG audit tool and its downloaded responses remain the durable raw
-source. `cmd/import-justtcg` normalizes collected set files into PostgreSQL sets,
-cards, exact printings, conditions, current prices, and daily observations. The
-import uses stable provider IDs and conflict updates, so it is safe to rerun.
+PostgreSQL holds the catalog and daily observations. HomeOps schedules one Go
+worker to refresh known cards and fetch recent price history from JustTCG.
+The worker prioritizes owned cards and uses the remaining budget for the
+least recently refreshed catalog cards. It checks the persistent quota ledger
+and the provider's reported usage before continuing.
 
-Production ingestion uses two rate-aware one-shot containers scheduled by
-systemd. During bootstrap, a resumable historical collector receives the full
-sustainable request budget and expands the approved legacy scope from its
-persistent cache. Once all approved sets are present, it yields the budget to a
-rotating 30-day catch-up job that upserts current and daily observations.
-Provider metadata, per-run budgets, and daily/monthly reserves protect the
-configured account quota. PostgreSQL remains the durable catalog and
-observation store; Redis is not required for these background jobs.
+Automatic set discovery and expansion are retired. The offline Go importer
+can still read saved set files. Restore the database and the existing quota
+ledger together when recovering a deployment.
 
 After an import or current-price refresh, PostgreSQL atomically rebuilds compact
 market-movement snapshots for each supported period and condition. Market
@@ -67,7 +64,7 @@ explicit backend work. The primary development machine normally runs only Expo
 and targets the private-LAN production API.
 
 The API, vision worker, and static Expo web export run as hardened containers.
-Systemd timers launch quota-aware collector jobs and backups. GitHub-hosted CI
+Systemd timers launch the price refresh and backups. GitHub-hosted CI
 builds and scans immutable SHA-tagged GHCR images, then dispatches the approved
 full commit SHA to private HomeOps. HomeOps validates current `main`, verifies
 the embedded image revisions, resolves immutable digests, and schedules its

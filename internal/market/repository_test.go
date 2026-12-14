@@ -89,6 +89,29 @@ func TestCalculateMovement(t *testing.T) {
 	}
 }
 
+func TestAverageConditionsPreservesDirectionUntilDisplay(t *testing.T) {
+	var quotes []Mover
+	for name, cents := range map[string][]int{
+		"rising":  {1, 0, 0, 0, 0},
+		"falling": {0, -1, 0, 0, 0},
+		"flat":    {10, 20, -30, 0, 0},
+	} {
+		for i, change := range cents {
+			quotes = append(quotes, Mover{CardID: name, Condition: rawConditions[i], ChangeAmount: float64(change) / 100})
+		}
+	}
+	averages := averageConditions(quotes)
+	s := summarize("2026-12-13", averages)
+	if s.RisingVariants != 1 || s.FallingVariants != 1 || s.UnchangedVariants != 1 {
+		t.Fatalf("sub-cent changes or cancellation misclassified: %+v", s)
+	}
+	for _, average := range averages {
+		if single := summarize(s.AsOf, []Mover{average}); single.MedianChangeAmount != 0 {
+			t.Fatalf("display median should still be rounded: %+v", single)
+		}
+	}
+}
+
 func TestSummarizeIncludesMedianAmountAndPercent(t *testing.T) {
 	summary := summarize("2026-08-25", []Mover{
 		{ChangeAmount: -4, ChangePercent: -10},

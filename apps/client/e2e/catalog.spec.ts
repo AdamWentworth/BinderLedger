@@ -170,3 +170,47 @@ test('browses the catalog and opens the shared card detail overlay', async ({ pa
     condition: 'Lightly Played', purchaseAmount: '24.00', purchasedOn: null,
   });
 });
+
+test('keeps the selected set and edition when switching between mobile and desktop', async ({ page }) => {
+  const fossil = {
+    cardCount: 62, declaredCardCount: 62, editions: ['First Edition', 'Unlimited'],
+    id: 'fossil-pokemon', name: 'Fossil', printingCount: 124, sharedPrintingCount: 0,
+    sharedCardCount: 0, releaseDate: '1999-10-10', logoUrl: null, symbolUrl: null,
+    maximumPrice: 100, minimumPrice: 1, variantCount: 620,
+  };
+  await page.route('**/api/**', async (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname === '/api/catalog/sets') {
+      await route.fulfill({ json: { sets: [fossil] } });
+    } else if (url.pathname === '/api/catalog/listings') {
+      const edition = url.searchParams.get('edition');
+      const name = edition ? `${edition} Aerodactyl` : 'Aerodactyl';
+      await route.fulfill({ json: {
+        listings: [{ ...listing, name, edition: edition ?? 'Unlimited', setName: fossil.name, setId: fossil.id }],
+        offset: 0, limit: 24, total: 1, pricing: null,
+      } });
+    } else {
+      await route.fulfill({ json: { cards: [], sets: [], entries: [], folders: [] } });
+    }
+  });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/');
+  await page.getByRole('tab', { name: /Fossil/ }).click();
+  const edition = page.getByRole('tab', { name: /First Edition/ });
+  const request = page.waitForRequest((r) => {
+    const url = new URL(r.url());
+    return url.pathname === '/api/catalog/listings' && url.searchParams.get('edition') === 'First Edition';
+  });
+  await edition.click();
+  expect(new URL((await request).url()).searchParams.get('set_id')).toBe(fossil.id);
+  await expect(page.getByRole('button', { name: /Open First Edition Aerodactyl/ })).toBeVisible();
+  await page.getByRole('tab', { name: 'Compact card size' }).click();
+  await page.setViewportSize({ width: 1440, height: 960 });
+  await expect(page.getByRole('tab', { name: /First Edition, 62 printings/, selected: true })).toBeVisible();
+  await expect(page.getByRole('tab', { name: 'Near Mint', selected: true })).toBeVisible();
+  await expect(page.getByRole('tab', { name: 'Compact card size', selected: true })).toBeVisible();
+  await page.getByRole('tab', { name: /Unlimited, 62 printings/ }).click();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.getByRole('tab', { name: /Unlimited/, selected: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: /Open Unlimited Aerodactyl/ })).toBeVisible();
+});

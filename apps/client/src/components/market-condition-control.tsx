@@ -30,7 +30,7 @@ export function MarketConditionControl({
           <Pressable
             accessibilityLabel={option.key}
             accessibilityRole="tab"
-            accessibilityState={{ selected }}
+            aria-selected={selected}
             key={option.key}
             onPress={() => onChange(option.key)}
             style={[styles.condition, selected && styles.conditionSelected]}>

@@ -22,7 +22,7 @@ func TestPacedRefreshRequests(t *testing.T) {
 		{name: "daily cap", remaining: 900, want: 28},
 		{name: "pace remaining quota", remaining: 160, want: 8},
 		{name: "continue same day", usedToday: 3, remaining: 157, want: 5},
-		{name: "other collector spent quota", usedToday: 8, remaining: 72, want: 0},
+		{name: "prior usage reduced remaining quota", usedToday: 8, remaining: 72, want: 0},
 		{name: "honor monthly limit", usedToday: 8, remaining: 0, want: 0},
 	}
 	for _, test := range tests {
@@ -196,29 +196,6 @@ func TestClientWaitHonorsCanceledContext(t *testing.T) {
 	}
 }
 
-func TestSelectDailyBudgetProtectsHistoricalBootstrap(t *testing.T) {
-	tests := []struct {
-		name       string
-		setCount   int
-		wantBudget int
-		wantPhase  string
-	}{
-		{name: "bootstrap", setCount: 9, wantBudget: 0, wantPhase: "historical-bootstrap"},
-		{name: "complete", setCount: 38, wantBudget: 28, wantPhase: "steady-state"},
-		{name: "expanded", setCount: 40, wantBudget: 28, wantPhase: "steady-state"},
-	}
-
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			budget, phase := selectDailyBudget(test.setCount, 38, 0, 28)
-			if budget != test.wantBudget || phase != test.wantPhase {
-				t.Fatalf("selectDailyBudget() = (%d, %q), want (%d, %q)",
-					budget, phase, test.wantBudget, test.wantPhase)
-			}
-		})
-	}
-}
-
 func TestEstimatedRotationDays(t *testing.T) {
 	tests := []struct {
 		name          string
@@ -228,7 +205,7 @@ func TestEstimatedRotationDays(t *testing.T) {
 	}{
 		{name: "empty catalog", targets: 0, requestBudget: 20, want: 0},
 		{name: "invalid budget", targets: 808, requestBudget: 0, want: 0},
-		{name: "bootstrap catalog", targets: 808, requestBudget: 20, want: 3},
+		{name: "small catalog", targets: 808, requestBudget: 20, want: 3},
 		{name: "full legacy catalog", targets: 3697, requestBudget: 28, want: 7},
 	}
 

@@ -136,7 +136,6 @@ cmd/refresh-justtcg/         Rotating current-price refresh worker
 cmd/backfill-pkmnprices/     Controlled API fallback worker
 internal/                    API, catalog, market, scan, and DB packages
 services/vision/             OpenCV/Tesseract recognition worker
-tools/justtcg-audit/         Discovery and historical collection tools
 docs/                        Architecture, policy, and workflow notes
 ```
 
@@ -269,7 +268,16 @@ go test ./cmd/... ./internal/...
 go vet ./cmd/... ./internal/...
 test -z "$(gofmt -l cmd internal)"
 go run golang.org/x/vuln/cmd/govulncheck@v1.7.0 ./...
-npm test --prefix tools/justtcg-audit
+```
+
+For database tests, set `BINDERLEDGER_INTEGRATION_DATABASE_URL` to a disposable,
+migrated PostgreSQL database with permission to create schemas. The refresh
+and import tests use local fixtures and a mock price provider. To measure Go
+coverage including database and cross-package calls, run
+
+```bash
+go test ./cmd/... ./internal/... -count=1 -coverpkg=./cmd/...,./internal/... -coverprofile=combined.out
+go tool cover -func=combined.out
 ```
 
 GitHub Actions repeats these checks, builds every production image as a
@@ -289,7 +297,8 @@ below also supports running the vision worker.
 cp .env.example .env
 docker compose up -d postgres
 go run ./cmd/migrate
-go run ./cmd/import-justtcg
+# Optional, when restoring archived set files into an empty catalog
+go run ./cmd/import-justtcg -dir /path/to/archived/collections
 docker compose up -d --build vision
 go run ./cmd/api
 ```
@@ -356,9 +365,10 @@ custom covers and avoids duplicate copies. Keep personal exports outside Git.
 ## 📈 Catalog and Pricing Data
 
 BinderLedger normalizes approved provider responses into stable set, card,
-printing, variant, and daily observation records. Collectors use documented
-APIs, persistent private caches, bounded retries, explicit request budgets, and
-exact provider identifiers.
+printing, variant, and daily observation records. The scheduled Go worker refreshes known
+cards, prioritizing the collection and using remaining requests for older
+catalog prices. The offline Go importer can still read archived JustTCG set
+files. Restore the existing catalog from a database backup on a new host.
 
 The repository contains integration code and schemas, but not raw provider
 payloads, private valuation ladders, downloaded card imagery, or credentials.
@@ -386,7 +396,7 @@ Production is a private-network Docker Compose deployment with a deliberately
 small trust surface:
 
 1. Pushes to `main` run GitHub-hosted CI.
-2. CI builds and security-scans four immutable, private GHCR images.
+2. CI builds and scans three private GHCR images for core, vision, and web.
 3. CI dispatches the approved full commit SHA to the private HomeOps repository.
 4. HomeOps validates current `main`, verifies every image revision, resolves
    immutable digests, and schedules its private production runner.
@@ -428,7 +438,6 @@ in the private HomeOps repository rather than this public application repo.
 
 ## 🧭 Roadmap
 
-- Complete the approved pre-Diamond-and-Pearl catalog expansion.
 - Add accounts, named collections, and editing for owned cards.
 - Introduce isolated staging before destructive or multi-user workflows.
 - Expand recognition evaluation with trustworthy real-device photographs.

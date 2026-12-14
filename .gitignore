@@ -25,10 +25,8 @@ __pycache__/
 /apps/client/ios/
 npm-debug.log*
 
-# Local JustTCG working data. Back this up separately from source control.
-/tools/justtcg-audit/.cache/
-/tools/justtcg-audit/output/
-/tools/justtcg-audit/node_modules/
+# Preserve private downloads from the retired historical collector locally.
+/tools/justtcg-audit/
 
 # Downloaded printing-specific card images and discovery cache.
 /data/

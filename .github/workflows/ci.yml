@@ -66,23 +66,6 @@ jobs:
       - run: npx playwright install --with-deps chromium
       - run: npm run test:e2e
 
-  collectors:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
-        with:
-          node-version: "24"
-          cache: npm
-          cache-dependency-path: tools/justtcg-audit/package-lock.json
-      - run: npm ci
-        working-directory: tools/justtcg-audit
-      - run: npm run lint
-        working-directory: tools/justtcg-audit
-      - run: npm test
-        working-directory: tools/justtcg-audit
-
   vision:
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -127,10 +110,12 @@ jobs:
         env:
           DATABASE_URL: postgres://binderledger_ci:binderledger_ci@127.0.0.1:5432/binderledger_ci?sslmode=disable
         run: go run ./cmd/migrate
-      - name: Exercise database-backed API routes
+      - name: Test pricing recovery, migrations and API routes with PostgreSQL
         env:
           BINDERLEDGER_INTEGRATION_DATABASE_URL: postgres://binderledger_ci:binderledger_ci@127.0.0.1:5432/binderledger_ci?sslmode=disable
-        run: go test ./internal/httpapi -run TestDatabaseBackedReadRoutes -count=1
+        run: |
+          go test ./cmd/... ./internal/... -count=1 -coverpkg=./cmd/...,./internal/... -coverprofile=combined.out
+          go tool cover -func=combined.out | tail -1
       - name: Roll back and reapply the latest migration
         env:
           DATABASE_URL: postgres://binderledger_ci:binderledger_ci@127.0.0.1:5432/binderledger_ci?sslmode=disable
@@ -152,7 +137,7 @@ jobs:
 
   images:
     if: github.event_name != 'pull_request'
-    needs: [go, client, collectors, vision, database, operations]
+    needs: [go, client, vision, database, operations]
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
@@ -162,7 +147,6 @@ jobs:
       CORE_IMAGE: ghcr.io/adamwentworth/binderledger-core
       VISION_IMAGE: ghcr.io/adamwentworth/binderledger-vision
       WEB_IMAGE: ghcr.io/adamwentworth/binderledger-web
-      COLLECTOR_IMAGE: ghcr.io/adamwentworth/binderledger-collector
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
 
@@ -171,7 +155,6 @@ jobs:
           docker build --pull --label org.opencontainers.image.revision=${GITHUB_SHA} -t binderledger-core:ci-${GITHUB_SHA} -f Dockerfile .
           docker build --pull --label org.opencontainers.image.revision=${GITHUB_SHA} --target runtime -t binderledger-vision:ci-${GITHUB_SHA} -f services/vision/Dockerfile .
           docker build --pull --label org.opencontainers.image.revision=${GITHUB_SHA} -t binderledger-web:ci-${GITHUB_SHA} -f apps/client/Dockerfile .
-          docker build --pull --label org.opencontainers.image.revision=${GITHUB_SHA} -t binderledger-collector:ci-${GITHUB_SHA} -f tools/justtcg-audit/Dockerfile .
 
       - name: Smoke test hardened web image
         run: |
@@ -207,8 +190,7 @@ jobs:
           for image in \
             binderledger-core:ci-${GITHUB_SHA} \
             binderledger-vision:ci-${GITHUB_SHA} \
-            binderledger-web:ci-${GITHUB_SHA} \
-            binderledger-collector:ci-${GITHUB_SHA}; do
+            binderledger-web:ci-${GITHUB_SHA}; do
             if ! docker run --rm \
               -v /var/run/docker.sock:/var/run/docker.sock \
               -v "$HOME/.cache/trivy:/root/.cache/" \
@@ -231,8 +213,7 @@ jobs:
           for image in \
             binderledger-core:ci-${GITHUB_SHA} \
             binderledger-vision:ci-${GITHUB_SHA} \
-            binderledger-web:ci-${GITHUB_SHA} \
-            binderledger-collector:ci-${GITHUB_SHA}; do
+            binderledger-web:ci-${GITHUB_SHA}; do
             component="${image%%:*}"
             docker run --rm \
               -v /var/run/docker.sock:/var/run/docker.sock \
@@ -260,8 +241,7 @@ jobs:
           for spec in \
             "binderledger-core:ci-${GITHUB_SHA} ${CORE_IMAGE}" \
             "binderledger-vision:ci-${GITHUB_SHA} ${VISION_IMAGE}" \
-            "binderledger-web:ci-${GITHUB_SHA} ${WEB_IMAGE}" \
-            "binderledger-collector:ci-${GITHUB_SHA} ${COLLECTOR_IMAGE}"; do
+            "binderledger-web:ci-${GITHUB_SHA} ${WEB_IMAGE}"; do
             set -- $spec
             docker tag "$1" "$2:sha-${GITHUB_SHA}"
             docker tag "$1" "$2:latest"

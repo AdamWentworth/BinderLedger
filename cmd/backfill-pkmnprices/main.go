@@ -18,6 +18,7 @@ import (
 
 	"github.com/AdamWentworth/BinderLedger/internal/config"
 	"github.com/AdamWentworth/BinderLedger/internal/database"
+	"github.com/AdamWentworth/BinderLedger/internal/market"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -153,6 +154,12 @@ func run(ctx context.Context, logger *slog.Logger) error {
 		delay:      delay,
 	}
 
+	return market.RunPriceImport(ctx, db, func() error {
+		return backfill(ctx, logger, db, client, dailyBudget)
+	})
+}
+
+func backfill(ctx context.Context, logger *slog.Logger, db *pgxpool.Pool, client *pkmnPricesClient, dailyBudget int) error {
 	usageDay := time.Now().UTC().Format(time.DateOnly)
 	creditsUsed, err := dailyCredits(ctx, db, usageDay)
 	if err != nil {
@@ -382,7 +389,7 @@ func saveHistoryPage(
 		return 0, false, fmt.Errorf("advance target %s: %w", target.Key, err)
 	}
 
-	if err := tx.Commit(ctx); err != nil {
+	if err := market.CommitPrices(ctx, tx); err != nil {
 		return 0, false, fmt.Errorf("commit target %s: %w", target.Key, err)
 	}
 	return inserted, completed, nil

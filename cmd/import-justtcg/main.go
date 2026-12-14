@@ -16,6 +16,7 @@ import (
 
 	"github.com/AdamWentworth/BinderLedger/internal/config"
 	"github.com/AdamWentworth/BinderLedger/internal/database"
+	"github.com/AdamWentworth/BinderLedger/internal/market"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -128,12 +129,18 @@ func run(ctx context.Context, logger *slog.Logger) error {
 	}
 	defer pool.Close()
 
-	files, err := filepath.Glob(filepath.Join(*directory, "*-pokemon.json"))
+	return market.RunPriceImport(ctx, pool, func() error {
+		return importDirectory(ctx, logger, pool, *directory)
+	})
+}
+
+func importDirectory(ctx context.Context, logger *slog.Logger, pool databasePool, directory string) error {
+	files, err := filepath.Glob(filepath.Join(directory, "*-pokemon.json"))
 	if err != nil {
 		return fmt.Errorf("find collection files: %w", err)
 	}
 	if len(files) == 0 {
-		return fmt.Errorf("no collection JSON files found in %s", *directory)
+		return fmt.Errorf("no collection JSON files found in %s", directory)
 	}
 
 	total := importStats{}
@@ -154,7 +161,7 @@ func run(ctx context.Context, logger *slog.Logger) error {
 		)
 	}
 	specialFilename := filepath.Join(
-		filepath.Dir(*directory),
+		filepath.Dir(directory),
 		"specials",
 		machampSpecialFilename,
 	)
@@ -175,14 +182,7 @@ func run(ctx context.Context, logger *slog.Logger) error {
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("check special collection: %w", err)
 	}
-	if _, err := pool.Exec(ctx, "SELECT refresh_catalog_price_quality()"); err != nil {
-		return fmt.Errorf("refresh catalog price quality: %w", err)
-	}
-	if _, err := pool.Exec(ctx, "SELECT refresh_market_variant_movements()"); err != nil {
-		return fmt.Errorf("refresh market movement snapshots: %w", err)
-	}
-
-	logger.Info("JustTCG import complete",
+	logger.Info("JustTCG files imported",
 		"sets", total.Sets,
 		"cards", total.Cards,
 		"variants", total.Variants,
@@ -366,7 +366,7 @@ func importMachampAliases(
 		return importStats{}, fmt.Errorf("merge Machamp observations: %w", err)
 	}
 
-	if err := tx.Commit(ctx); err != nil {
+	if err := market.CommitPrices(ctx, tx); err != nil {
 		return importStats{}, fmt.Errorf("commit Machamp import: %w", err)
 	}
 	return stats, nil
@@ -493,14 +493,14 @@ func importFile(ctx context.Context, pool databasePool, filename string) (import
 		productID := parseInt64(card.TCGPlayerID)
 		imageURL := tcgplayerImageURL(productID)
 
-		if err := upsertCatalogCard(ctx, tx, card, card.ID, data.Set.ID, card.UUID, productID, imageURL); err != nil {
+		if err := upsertCatalogCard(ctx, tx, card, card.ID, data.Set.ID, card.UUID, productID, imageURL, collectedAt); err != nil {
 			return importStats{}, fmt.Errorf("upsert card %s: %w", card.ID, err)
 		}
 		stats.Cards++
 
 		if data.Set.ID == baseSetShadowlessID && cardHasEdition(card, "First Edition") {
 			firstEditionID := firstEditionCardID(card.ID)
-			if err := upsertCatalogCard(ctx, tx, card, firstEditionID, baseSetFirstEditionID, "", productID, imageURL); err != nil {
+			if err := upsertCatalogCard(ctx, tx, card, firstEditionID, baseSetFirstEditionID, "", productID, imageURL, collectedAt); err != nil {
 				return importStats{}, fmt.Errorf("upsert First Edition card %s: %w", firstEditionID, err)
 			}
 			stats.Cards++
@@ -512,6 +512,7 @@ func importFile(ctx context.Context, pool databasePool, filename string) (import
 			}
 			edition, finish := normalizePrinting(variant.Printing)
 			targetCardID, storedEdition := catalogVariantTarget(data.Set.ID, card.ID, edition)
+			// Retrying an older file can fill gaps, but must preserve newer refreshes.
 			_, err := tx.Exec(ctx, `
 				INSERT INTO catalog_card_variants (
 					id, uuid, card_id, tcgplayer_sku_id, printing, condition,
@@ -531,10 +532,11 @@ func importFile(ctx context.Context, pool databasePool, filename string) (import
 					price_change_24h = EXCLUDED.price_change_24h,
 					source_updated_at = EXCLUDED.source_updated_at,
 					imported_at = now()
+				WHERE $13::timestamptz IS NULL OR catalog_card_variants.imported_at <= $13
 			`, variant.ID, nullIfEmpty(variant.UUID), targetCardID, parseInt64(variant.TCGPlayerSKUID),
 				valueOrDefault(variant.Printing, "Unknown"), valueOrDefault(variant.Condition, "Unknown"),
 				storedEdition, finish, valueOrDefault(variant.Language, "Unknown"), variant.Price,
-				variant.PriceChange24Hour, parseUnixTime(variant.LastUpdated))
+				variant.PriceChange24Hour, parseUnixTime(variant.LastUpdated), collectedAt)
 			if err != nil {
 				return importStats{}, fmt.Errorf("upsert variant %s: %w", variant.ID, err)
 			}
@@ -571,11 +573,12 @@ func importFile(ctx context.Context, pool databasePool, filename string) (import
 		ON CONFLICT (variant_id, observed_on) DO UPDATE SET
 			price = EXCLUDED.price,
 			imported_at = now()
-	`); err != nil {
+		WHERE $1::timestamptz IS NULL OR price_observations.imported_at <= $1
+	`, collectedAt); err != nil {
 		return importStats{}, fmt.Errorf("merge observations: %w", err)
 	}
 
-	if err := tx.Commit(ctx); err != nil {
+	if err := market.CommitPrices(ctx, tx); err != nil {
 		return importStats{}, fmt.Errorf("commit transaction: %w", err)
 	}
 	return stats, nil
@@ -613,6 +616,8 @@ func upsertCatalogSet(ctx context.Context, tx pgx.Tx, set catalogSet) error {
 			symbol_url = coalesce(EXCLUDED.symbol_url, catalog_sets.symbol_url),
 			display_order = EXCLUDED.display_order,
 			imported_at = now()
+		WHERE EXCLUDED.source_collected_at IS NULL OR catalog_sets.source_collected_at IS NULL
+		   OR catalog_sets.source_collected_at <= EXCLUDED.source_collected_at
 	`, set.ID, set.Game, set.Name, set.ReleaseDate, set.DeclaredCount, set.Provider,
 		set.SourceFile, set.SourceCollectedAt, nullIfEmpty(set.LogoURL), nullIfEmpty(set.SymbolURL),
 		set.DisplayOrder)
@@ -628,6 +633,7 @@ func upsertCatalogCard(
 	uuid string,
 	productID *int64,
 	imageURL string,
+	collectedAt *time.Time,
 ) error {
 	_, err := tx.Exec(ctx, `
 			INSERT INTO catalog_cards (
@@ -644,8 +650,9 @@ func upsertCatalogCard(
 				rarity = EXCLUDED.rarity,
 				image_url = COALESCE(catalog_cards.image_url, EXCLUDED.image_url),
 				imported_at = now()
+			WHERE $10::timestamptz IS NULL OR catalog_cards.imported_at <= $10
 		`, cardID, nullIfEmpty(uuid), setID, productID, card.Name,
-		nullIfEmpty(card.Number), numberSort(card.Number), nullIfEmpty(card.Rarity), nullIfEmpty(imageURL))
+		nullIfEmpty(card.Number), numberSort(card.Number), nullIfEmpty(card.Rarity), nullIfEmpty(imageURL), collectedAt)
 	return err
 }
 

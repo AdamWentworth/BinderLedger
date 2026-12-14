@@ -58,13 +58,11 @@ test: client-test
 	go test ./cmd/... ./internal/...
 	docker build --target test -t binderledger-vision:test -f services/vision/Dockerfile .
 	docker run --rm binderledger-vision:test
-	cd tools/justtcg-audit && npm test
 
 verify: repository-check
 	go test ./cmd/... ./internal/...
 	docker build --target test -t binderledger-vision:test -f services/vision/Dockerfile .
 	docker run --rm binderledger-vision:test
-	cd tools/justtcg-audit && npm test
 	cd apps/client && npm run verify
 	go vet ./cmd/... ./internal/...
 	go mod tidy -diff

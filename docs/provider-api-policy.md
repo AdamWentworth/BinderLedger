@@ -41,25 +41,19 @@ and it must always be equal to or stricter than the provider's current terms.
 
 ## JustTCG
 
-The collector caches every successful request, checks provider usage before the
-next call, and treats forced refresh as an explicit quota-consuming action.
-Production enforces a shared, persistent 1,000-request billing-cycle ledger for
-both catalog expansion and current-price refresh. Every network attempt is
-reserved before it is made, provider-reported usage can only raise the local
-count, and the ledger retains a 25-request safety reserve. The billing cycle
-resets on the configured account renewal day (currently the 23rd).
-Catalog expansion and current-price rotation have separate budgets so they
-cannot silently multiply traffic. The historical collector uses a persistent
-cache and exits when its approved catalog scope is complete. During initial
-catalog expansion, production assigns the free plan's daily allowance to
-history collection while retaining the configured daily and monthly safety
-reserves. Historical expansion is capped at 30 attempts per scheduled run,
-and current-price rotation remains paused until expansion completes. A provider
-quota response is never retried: total/monthly exhaustion pauses calls through
-the next configured billing-cycle boundary, while daily exhaustion pauses until
-the next UTC day.
+The Go refresh worker is the only scheduled JustTCG client. Its persistent
+ledger reserves each network attempt before sending it and reconciles upward
+with provider-reported usage. Production holds back 25 of the 1,000 requests
+in each billing cycle. The cycle renews on the configured day (currently the
+23rd). Monthly exhaustion pauses requests until renewal. Daily exhaustion
+pauses them until the next UTC day.
 
-The current-price worker checks owned cards every two UTC dates by default.
+Keep the existing quota file across deployments. Avoid overlapping manual and
+scheduled runs. The retired JavaScript set downloader has no scheduled role.
+The offline Go importer can fill gaps from timestamped set files without
+replacing prices imported after those files were collected.
+
+The current-price worker prioritizes owned cards every two UTC dates by default.
 It groups duplicate lookup IDs, batches up to 20 cards, and gives remaining
 capacity to the oldest catalog data. Scheduled runs share the available quota
 across the remaining billing days, up to the existing daily cap. Historical
@@ -74,6 +68,21 @@ price available before that day.
 - [Rate limits](https://justtcg.com/docs/rate-limits)
 - [Pricing and plan limits](https://justtcg.com/pricing)
 - [Commercial use guidelines](https://justtcg.com/docs/commercial-use)
+
+### Recovering market summaries
+
+After migration 32, each price batch marks the catalog and market summaries
+pending in the same database transaction. An import rebuilds both summaries
+together, even when a later batch fails. If the process stops or the rebuild
+fails, the next import repairs the pending summaries before fetching more
+prices. Recovery also works with the daily request budget exhausted.
+
+With `DATABASE_URL` pointing to the intended migrated database, run
+`go run ./cmd/refresh-justtcg -status` to inspect `market_refresh_pending`,
+`market_pending_since` and `market_rebuilt_at`. A pending flag during an
+active import is normal. To force a rebuild from stored prices, run
+`go run ./cmd/refresh-justtcg -rebuild-market`. Neither command calls JustTCG.
+The rebuild works without an API key and leaves the quota ledger untouched.
 
 ## PkmnPrices
 

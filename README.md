@@ -416,6 +416,18 @@ in the private HomeOps repository rather than this public application repo.
 
 ## 🔐 Security and Data Boundaries
 
+Enable the repository's privacy checks once per clone with Python 3 installed.
+
+```bash
+git config --local core.hooksPath .githooks
+```
+
+The commit hook checks staged files. The push hook and CI check reachable
+history, including files removed in later commits. Use reserved example
+addresses in documentation and keep machine names, network shares and
+credentials in private configuration. Review changes before committing as
+pattern checks cannot identify every secret.
+
 - Secrets live only in ignored machine-local environment files.
 - PostgreSQL and the vision worker publish no network ports.
 - Production data, media, scans, caches, and backups remain outside Git.

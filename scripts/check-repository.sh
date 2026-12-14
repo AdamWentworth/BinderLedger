@@ -5,6 +5,11 @@ repository_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "${repository_root}"
 
 git -c core.safecrlf=false diff --check
+if command -v python >/dev/null 2>&1; then
+  python scripts/check_privacy.py
+else
+  python3 scripts/check_privacy.py
+fi
 
 generated_files="$({
   git ls-files |

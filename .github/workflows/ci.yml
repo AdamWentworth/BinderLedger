@@ -128,9 +128,15 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+      - name: Check private data across the full commit history
+        run: |
+          python3 scripts/test_privacy.py
+          python3 scripts/check_privacy.py --history
       - name: Validate shell scripts
         run: |
-          shellcheck scripts/*.sh
+          shellcheck scripts/*.sh .githooks/pre-commit .githooks/pre-push
           bash -n scripts/*.sh
       - name: Check repository hygiene
         run: bash scripts/check-repository.sh

@@ -47,8 +47,11 @@ type SetPriceCard struct {
 }
 
 type SetPricePoint struct {
-	Date  string  `json:"date"`
-	Price float64 `json:"price"`
+	Date            string  `json:"date"`
+	Price           float64 `json:"price"`
+	CardCount       int     `json:"cardCount"`
+	CarriedCards    int     `json:"carriedCards"`
+	OldestPriceDays int     `json:"oldestPriceDays"`
 }
 
 type SetPricing struct {
@@ -377,66 +380,41 @@ func (repository *Repository) setPriceHistory(ctx context.Context, filter SetPri
 					ELSE 4
 				END,
 				quality.language
-		), daily_snapshots AS (
-			SELECT
-				selected.card_id,
-				observation.observed_on,
-				max(observation.price) FILTER (WHERE variant.condition = 'Damaged') AS damaged_price,
-				max(observation.price) FILTER (WHERE variant.condition = 'Heavily Played') AS heavily_played_price,
-				max(observation.price) FILTER (WHERE variant.condition = 'Moderately Played') AS moderately_played_price,
-				max(observation.price) FILTER (WHERE variant.condition = 'Lightly Played') AS lightly_played_price,
-				max(observation.price) FILTER (WHERE variant.condition = 'Near Mint') AS near_mint_price
+		), quotes AS (
+			SELECT selected.card_id, observation.observed_on, max(observation.price) AS price
 			FROM selected_printings selected
 			JOIN catalog_card_variants variant
 			  ON variant.card_id = selected.card_id
 			 AND variant.edition = selected.edition
 			 AND variant.finish = selected.finish
 			 AND variant.language = selected.language
+			 AND variant.condition = $3
 			JOIN price_observations observation ON observation.variant_id = variant.id
 			GROUP BY selected.card_id, observation.observed_on
-		), selected_snapshots AS (
-			SELECT
-				card_id,
-				observed_on,
-				CASE $3
-					WHEN 'Damaged' THEN damaged_price
-					WHEN 'Heavily Played' THEN heavily_played_price
-					WHEN 'Moderately Played' THEN moderately_played_price
-					WHEN 'Lightly Played' THEN lightly_played_price
-					WHEN 'Near Mint' THEN near_mint_price
-				END AS selected_price
-			FROM daily_snapshots
-		), expected AS (
-			SELECT count(*)::integer AS card_count
-			FROM selected_printings selected
-			WHERE EXISTS (
-				SELECT 1
-				FROM catalog_card_variants variant
-				JOIN price_observations observation ON observation.variant_id = variant.id
-				WHERE variant.card_id = selected.card_id
-				  AND variant.edition = selected.edition
-				  AND variant.finish = selected.finish
-				  AND variant.language = selected.language
-				  AND variant.condition = $3
-			)
-		), set_daily AS (
-			SELECT
-				selected.observed_on,
-				sum(selected.selected_price)::double precision AS total_value
-			FROM selected_snapshots selected
-			WHERE selected.selected_price IS NOT NULL
-			GROUP BY selected.observed_on
-			HAVING count(*) = (SELECT card_count FROM expected)
 		), bounds AS (
-			SELECT min(observed_on) AS first_on, max(observed_on) AS as_of
-			FROM set_daily
+			SELECT max(observed_on) AS last_on,
+			       max(observed_on) - nullif($4::integer, 0) AS first_on,
+			       count(DISTINCT card_id) AS expected
+			FROM quotes
+		), spans AS (
+			-- A quote applies through the day before its replacement, even if it predates the chart.
+			SELECT observed_on, price,
+			       lead(observed_on) OVER (PARTITION BY card_id ORDER BY observed_on) - 1 AS valid_through
+			FROM quotes
+		), daily AS (
+			SELECT observed_on + age AS day, price, age
+			FROM spans CROSS JOIN bounds
+			CROSS JOIN LATERAL generate_series(
+				greatest(0, bounds.first_on - observed_on),
+				coalesce(valid_through, bounds.last_on) - observed_on
+			) AS days(age)
 		)
-		SELECT daily.observed_on, daily.total_value
-		FROM set_daily daily
-		CROSS JOIN bounds
-		WHERE $4::integer = 0
-		   OR daily.observed_on >= greatest(bounds.first_on, bounds.as_of - $4::integer)
-		ORDER BY daily.observed_on
+		SELECT day, sum(price)::double precision, count(*), count(*) FILTER (WHERE age > 0), max(age)
+		FROM daily
+		GROUP BY day
+		-- Keep the same cards throughout. Never fill dates before a card's first quote.
+		HAVING count(*) = (SELECT expected FROM bounds)
+		ORDER BY day
 	`, filter.SetID, filter.Edition, filter.Condition, filter.Period.Days)
 	if err != nil {
 		return nil, fmt.Errorf("query set price history: %w", err)
@@ -447,7 +425,7 @@ func (repository *Repository) setPriceHistory(ctx context.Context, filter SetPri
 	for rows.Next() {
 		var day time.Time
 		var point SetPricePoint
-		if err := rows.Scan(&day, &point.Price); err != nil {
+		if err := rows.Scan(&day, &point.Price, &point.CardCount, &point.CarriedCards, &point.OldestPriceDays); err != nil {
 			return nil, fmt.Errorf("scan set price history: %w", err)
 		}
 		point.Date = day.Format(time.DateOnly)

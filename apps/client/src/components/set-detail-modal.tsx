@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { Image } from 'expo-image';
-import { AlertTriangle, Layers3, LineChart, X } from 'lucide-react-native';
+import { AlertTriangle, ChevronLeft, ChevronRight, Layers3, LineChart, X } from 'lucide-react-native';
 import { useMemo, useState } from 'react';
 import {
   ActivityIndicator,
@@ -29,6 +29,7 @@ import {
   type MarketPeriod,
   resolveImageURL,
   type SetPriceCard,
+  type SetPricing,
 } from '@/lib/api';
 
 const conditions: { key: MarketCondition; label: string }[] = [
@@ -67,13 +68,12 @@ function SetDetailContent({ set, onClose }: { set: CatalogSet; onClose: () => vo
   });
   const pricing = pricingQuery.data;
   const cards = useMemo(() => sortCards(pricing?.cards ?? [], sort), [pricing?.cards, sort]);
-  const startPrice = pricing?.points[0]?.price ?? null;
-  const endPrice = pricing?.points.at(-1)?.price ?? null;
-  const changePercent =
-    startPrice !== null && endPrice !== null && startPrice > 0
-      ? ((endPrice - startPrice) / startPrice) * 100
-      : null;
-  const hasTrustedHistory = (pricing?.points.length ?? 0) > 0;
+  const first = pricing?.points[0];
+  const last = pricing?.points.at(-1);
+  const changePercent = first && last && first.date !== last.date && first.price > 0
+    ? ((last.price - first.price) / first.price) * 100
+    : null;
+  const estimatedChange = !!(first?.carriedCards || last?.carriedCards);
 
   return (
     <Modal animationType="fade" onRequestClose={onClose} transparent visible>
@@ -179,9 +179,11 @@ function SetDetailContent({ set, onClose }: { set: CatalogSet; onClose: () => vo
                   />
                   <SummaryValue
                     accent={changePercent === null || changePercent >= 0 ? colors.positive : colors.negative}
-                    label={hasTrustedHistory ? periodLabel(period) : 'Available prices'}
-                    note={hasTrustedHistory ? `${pricing.points.length} daily values` : 'No complete market snapshot'}
-                    value={hasTrustedHistory
+                    label={changePercent !== null ? periodLabel(period) : 'Available prices'}
+                    note={changePercent !== null
+                      ? `${estimatedChange ? 'Estimated change' : 'Change'} over ${pricing.points.length - 1} ${pricing.points.length === 2 ? 'day' : 'days'}`
+                      : 'More history needed to compare'}
+                    value={changePercent !== null
                       ? formatPercent(changePercent)
                       : `${pricing.summary.pricedCards}/${pricing.summary.cardCount}`}
                   />
@@ -210,23 +212,7 @@ function SetDetailContent({ set, onClose }: { set: CatalogSet; onClose: () => vo
                   </View>
                 ) : null}
 
-                {hasTrustedHistory ? (
-                  <View style={styles.chartSection}>
-                    <View style={[styles.sectionHeader, compact && styles.sectionHeaderCompact]}>
-                      <View style={styles.sectionTitleRow}>
-                        <LineChart color={colors.brand} size={18} />
-                        <View>
-                          <Text style={styles.sectionTitle}>Collection history</Text>
-                          <Text style={styles.sectionMeta}>
-                            {edition} / {condition}
-                          </Text>
-                        </View>
-                      </View>
-                      <Text style={styles.chartValue}>{formatCurrency(endPrice)}</Text>
-                    </View>
-                    <PriceHistoryChart points={pricing.points} />
-                  </View>
-                ) : null}
+                {last && <SetHistory key={`${edition}-${condition}-${period}`} pricing={pricing} compact={compact} />}
 
                 <View style={styles.cardSection}>
                   <View style={[styles.cardHeader, compact && styles.cardHeaderCompact]}>
@@ -258,6 +244,68 @@ function SetDetailContent({ set, onClose }: { set: CatalogSet; onClose: () => vo
         </View>
       </SafeAreaView>
     </Modal>
+  );
+}
+
+function SetHistory({ pricing, compact }: { pricing: SetPricing; compact: boolean }) {
+  const { points, edition, condition, summary } = pricing;
+  const [selected, setSelected] = useState<number | null>(null);
+  const lastIndex = points.length - 1;
+  const index = Math.min(selected ?? lastIndex, lastIndex);
+  const point = points[index];
+  const estimated = point.carriedCards > 0;
+  const hasEstimates = points.some((day) => day.carriedCards > 0);
+
+  return (
+    <View style={styles.chartSection}>
+      <View style={[styles.sectionHeader, compact && styles.sectionHeaderCompact]}>
+        <View style={styles.sectionTitleRow}>
+          <LineChart color={colors.brand} size={18} />
+          <View>
+            <Text style={styles.sectionTitle}>Set price history</Text>
+            <Text style={styles.sectionMeta}>{edition} / {condition}</Text>
+          </View>
+        </View>
+        <View style={styles.daySelector}>
+          <Pressable
+            accessibilityLabel="Previous day" accessibilityRole="button" disabled={index === 0}
+            onPress={() => setSelected(index - 1)} style={styles.dayButton}>
+            <ChevronLeft color={index === 0 ? colors.border : colors.text} size={20} />
+          </Pressable>
+          <View style={styles.dayValue} aria-live="polite">
+            <Text style={styles.sectionMeta}>{formatDate(point.date)}</Text>
+            <Text style={[styles.chartValue, estimated && styles.estimated]}>
+              {estimated ? 'Estimated ' : ''}{formatCurrency(point.price)}
+            </Text>
+          </View>
+          <Pressable
+            accessibilityLabel="Next day" accessibilityRole="button" disabled={index === lastIndex}
+            onPress={() => setSelected(index + 1)} style={styles.dayButton}>
+            <ChevronRight color={index === lastIndex ? colors.border : colors.text} size={20} />
+          </Pressable>
+        </View>
+      </View>
+      {point.cardCount < summary.cardCount && (
+        <Text style={styles.coverageText}>
+          History covers {point.cardCount} of {summary.cardCount} cards. The rest have no recorded price in this condition.
+        </Text>
+      )}
+      {hasEstimates && (
+        <View style={styles.historyNote}>
+          <Text style={styles.historyText}>
+            {estimated
+              ? `${point.carriedCards} of ${point.cardCount} prices carried forward. The oldest was ${point.oldestPriceDays} ${point.oldestPriceDays === 1 ? 'day' : 'days'} old.`
+              : 'All prices were recorded on this day.'}
+          </Text>
+          {lastIndex > 0 && (
+            <Text style={styles.sectionMeta}>
+              Gold marks show estimates. When a price is missing, we use that card’s last recorded price.
+            </Text>
+          )}
+        </View>
+      )}
+      {lastIndex > 0 && <PriceHistoryChart points={points} selectedIndex={index} onSelect={setSelected} />}
+    </View>
   );
 }
 
@@ -483,7 +531,13 @@ const styles = StyleSheet.create({
   sectionTitleRow: { alignItems: 'center', flexDirection: 'row', gap: spacing.sm },
   sectionTitle: { color: colors.text, fontSize: 15, fontWeight: '800' },
   sectionMeta: { color: colors.textMuted, fontSize: 11, marginTop: 2 },
-  chartValue: { color: colors.brand, fontSize: 22, fontWeight: '800' },
+  daySelector: { flexDirection: 'row', alignItems: 'center', alignSelf: 'center', maxWidth: '100%' },
+  dayButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  dayValue: { alignItems: 'center', minWidth: 156, flexShrink: 1, gap: spacing.xs },
+  chartValue: { color: colors.brand, fontSize: 18, fontWeight: '800', textAlign: 'center' },
+  estimated: { color: colors.warning },
+  historyNote: { gap: spacing.xs },
+  historyText: { color: colors.text, fontSize: 12, lineHeight: 17 },
   cardSection: { gap: spacing.md },
   cardHeader: { alignItems: 'flex-end', flexDirection: 'row', gap: spacing.md, justifyContent: 'space-between' },
   cardHeaderCompact: { alignItems: 'stretch', flexDirection: 'column' },

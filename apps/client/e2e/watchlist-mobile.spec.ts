@@ -17,10 +17,16 @@ test('puts watched cards before their chart on a phone and opens the selected hi
   const overview: WatchlistOverview = {
     id: 'default', name: 'Watchlist', condition: 'Near Mint', period: '1m',
     summary: {
-      asOf: '2026-12-01', cardCount: 2, setCount: 0, pricedCardCount: 2, currentCardValue: 600,
-      risingItems: 2, fallingItems: 0, unchangedItems: 0,
+      asOf: '2026-12-01', cardCount: 2, setCount: 1, pricedCardCount: 2, currentCardValue: 600,
+      risingItems: 3, fallingItems: 0, unchangedItems: 0,
     },
-    cards: [first, second], sets: [],
+    cards: [first, second], sets: [{
+      itemId: 3, setId: 'base', setName: 'Base Set', edition: 'Unlimited', symbolUrl: null,
+      condition: 'Near Mint', currentValue: 600, cardCount: 3, pricedCards: 3, warningCards: 0,
+      estimatedCards: 0, historyCardCount: 2, changeEstimated: true,
+      startDate: '2026-11-01', endDate: '2026-12-01', startPrice: 500, endPrice: 550,
+      changeAmount: 50, changePercent: 10, observationCount: 20, signal: 'regular',
+    }],
   };
   await page.route('**/api/watchlists/default?*', (route) => route.fulfill({ json: overview }));
   await page.route('**/api/market/variants/*/history?*', (route) => {
@@ -31,6 +37,8 @@ test('puts watched cards before their chart on a phone and opens the selected hi
   });
 
   await page.goto('/watchlist');
+  await expect(page.getByText('Est. +10.00%')).toBeVisible();
+  await expect(page.getByText('History covers 2 of 3 cards')).toBeVisible();
   const watched = page.getByText('Watched cards', { exact: true });
   const chart = page.getByText('Tracked history', { exact: true });
   await expect(watched).toBeInViewport();

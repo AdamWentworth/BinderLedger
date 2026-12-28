@@ -65,6 +65,15 @@ The next run can finish an interrupted rebuild using stored observations.
 Overviews aggregate snapshots. Card charts read the daily observations on demand.
 The [case study](engineering.md) covers quote dates, rounding and recovery.
 
+Set history uses the last recorded price for each matching printing and
+condition on or before each day. The chart starts once every card with
+history has a price and ends on the latest observation. Cards without any
+history are excluded from the entire comparison. The chart shows how many
+cards it covers and marks days that use older prices as estimates. Both
+the chart and watchlist label a change as estimated if either endpoint
+uses an older price. These calculations leave stored quotes and current
+valuations unchanged.
+
 ## Deployment Posture
 
 Production uses a dedicated PostgreSQL service controlled by the private

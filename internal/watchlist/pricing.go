@@ -267,12 +267,17 @@ func (repository *Repository) sets(ctx context.Context, filter Filter) ([]Set, e
 			set.CurrentValue = &currentValue
 		}
 		if len(pricing.Points) > 0 {
-			set.ObservationCount = len(pricing.Points)
-			set.StartPrice = &pricing.Points[0].Price
-			set.EndPrice = &pricing.Points[len(pricing.Points)-1].Price
-			set.StartDate = &pricing.Points[0].Date
-			set.EndDate = &pricing.Points[len(pricing.Points)-1].Date
-			if len(pricing.Points) > 1 && *set.StartPrice > 0 {
+			first, last := &pricing.Points[0], &pricing.Points[len(pricing.Points)-1]
+			set.HistoryCardCount = last.CardCount
+			for _, point := range pricing.Points {
+				if point.CarriedCards < point.CardCount {
+					set.ObservationCount++
+				}
+			}
+			set.StartPrice, set.EndPrice = &first.Price, &last.Price
+			set.StartDate, set.EndDate = &first.Date, &last.Date
+			if len(pricing.Points) > 1 && first.Price > 0 {
+				set.ChangeEstimated = first.CarriedCards > 0 || last.CarriedCards > 0
 				movement := market.CalculateMovement(
 					filter.Period,
 					*set.StartPrice,

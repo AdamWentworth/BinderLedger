@@ -51,17 +51,19 @@ type Card struct {
 }
 
 type Set struct {
-	ItemID         int64    `json:"itemId"`
-	SetID          string   `json:"setId"`
-	SetName        string   `json:"setName"`
-	SymbolURL      *string  `json:"symbolUrl"`
-	Edition        string   `json:"edition"`
-	Condition      string   `json:"condition"`
-	CurrentValue   *float64 `json:"currentValue"`
-	CardCount      int      `json:"cardCount"`
-	PricedCards    int      `json:"pricedCards"`
-	WarningCards   int      `json:"warningCards"`
-	EstimatedCards int      `json:"estimatedCards"`
+	ItemID           int64    `json:"itemId"`
+	SetID            string   `json:"setId"`
+	SetName          string   `json:"setName"`
+	SymbolURL        *string  `json:"symbolUrl"`
+	Edition          string   `json:"edition"`
+	Condition        string   `json:"condition"`
+	CurrentValue     *float64 `json:"currentValue"`
+	CardCount        int      `json:"cardCount"`
+	PricedCards      int      `json:"pricedCards"`
+	WarningCards     int      `json:"warningCards"`
+	EstimatedCards   int      `json:"estimatedCards"`
+	HistoryCardCount int      `json:"historyCardCount"`
+	ChangeEstimated  bool     `json:"changeEstimated"`
 	PriceMovement
 }
 

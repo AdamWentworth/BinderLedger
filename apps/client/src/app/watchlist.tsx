@@ -368,11 +368,14 @@ function WatchedSetRow({
           <Text numberOfLines={1} style={styles.itemMeta}>
             {set.edition} / {set.pricedCards}/{set.cardCount} priced
           </Text>
+          {set.historyCardCount > 0 && set.historyCardCount < set.cardCount ? (
+            <Text style={styles.itemMeta}>History covers {set.historyCardCount} of {set.cardCount} cards</Text>
+          ) : null}
         </View>
         <View style={styles.itemValue}>
           <Text style={styles.itemPrice}>{formatCurrency(set.currentValue)}</Text>
           <Text style={[styles.itemChange, { color: rising ? colors.positive : colors.negative }]}>
-            {formatPercent(set.changePercent)}
+            {set.changeEstimated ? 'Est. ' : ''}{formatPercent(set.changePercent)}
           </Text>
         </View>
       </View>

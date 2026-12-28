@@ -329,6 +329,12 @@ export type SetPriceCard = {
   priceQuality: PriceQuality | null;
 };
 
+export type SetPricePoint = PricePoint & {
+  cardCount: number;
+  carriedCards: number;
+  oldestPriceDays: number;
+};
+
 export type SetPricing = {
   set: CatalogSet;
   edition: string;
@@ -349,7 +355,7 @@ export type SetPricing = {
     complete: boolean;
   };
   cards: SetPriceCard[];
-  points: PricePoint[];
+  points: SetPricePoint[];
 };
 
 export type WatchlistPriceMovement = {
@@ -394,6 +400,8 @@ export type WatchedSet = WatchlistPriceMovement & {
   pricedCards: number;
   warningCards: number;
   estimatedCards: number;
+  historyCardCount: number;
+  changeEstimated: boolean;
 };
 
 export type WatchlistOverview = {

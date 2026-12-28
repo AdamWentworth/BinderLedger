@@ -214,3 +214,54 @@ test('keeps the selected set and edition when switching between mobile and deskt
   await expect(page.getByRole('tab', { name: /Unlimited/, selected: true })).toBeVisible();
   await expect(page.getByRole('button', { name: /Open Unlimited Aerodactyl/ })).toBeVisible();
 });
+
+test('explains carried prices and distinguishes recorded days in set history', async ({ page }) => {
+  const set = {
+    id: 'example', name: 'Example', editions: ['Unlimited'], cardCount: 3, sharedCardCount: 0,
+    printingCount: 3, variantCount: 15, sharedPrintingCount: 0, minimumPrice: 5, maximumPrice: 20,
+  };
+  const points = [
+    { date: '2026-06-09', price: 25, cardCount: 2, carriedCards: 0, oldestPriceDays: 0 },
+    { date: '2026-06-10', price: 25, cardCount: 2, carriedCards: 2, oldestPriceDays: 1 },
+    { date: '2026-06-11', price: 28, cardCount: 2, carriedCards: 1, oldestPriceDays: 2 },
+  ];
+  await page.route('**/api/**', async (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname === '/api/catalog/sets/example/pricing') {
+      const period = url.searchParams.get('period');
+      await route.fulfill({ json: {
+        set, edition: 'Unlimited', condition: 'Near Mint', period, cards: [],
+        summary: {
+          totalValue: 28, averagePrice: 14, minimumPrice: 8, maximumPrice: 20,
+          currentCards: 2, historicalCards: 0, estimatedCards: 0, warningCards: 0,
+          unavailableCards: 1, pricedCards: 2, cardCount: 3, complete: false,
+        },
+        points: period === '1d' ? points.slice(-2) : points,
+      } });
+    } else {
+      await route.fulfill({ json: {
+        sets: url.pathname === '/api/catalog/sets' ? [set] : [], listings: [], cards: [], total: 0,
+      } });
+    }
+  });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/');
+  await page.getByRole('tab', { name: 'Sets', exact: true }).click();
+  await page.getByRole('button', { name: 'Open Example set pricing' }).click();
+  await expect(page.getByText('Estimated $28.00')).toBeVisible();
+  await expect(page.getByText('Estimated change over 2 days')).toBeVisible();
+  await expect(page.getByText(/History covers 2 of 3 cards/)).toBeVisible();
+  await expect(page.getByText(/1 of 2 prices carried forward.*2 days old/)).toBeVisible();
+  const chart = page.getByLabel('Price chart with 3 daily values, 2 estimated');
+  await chart.click({ position: { x: 10, y: 100 } });
+  await expect(page.getByText('All prices were recorded on this day.')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Previous day' })).toBeDisabled();
+  await page.getByRole('button', { name: 'Next day' }).click();
+  await expect(page.getByText(/2 of 2 prices carried forward.*1 day old/)).toBeVisible();
+  await page.setViewportSize({ width: 1440, height: 960 });
+  await page.getByRole('tab', { name: '1D', exact: true }).click();
+  await expect(page.getByText('Estimated change over 1 day')).toBeVisible();
+  await expect(page.getByText('Estimated $28.00')).toBeVisible();
+  await page.getByRole('button', { name: 'Previous day' }).click();
+  await expect(page.getByText('Estimated $25.00')).toBeVisible();
+});
